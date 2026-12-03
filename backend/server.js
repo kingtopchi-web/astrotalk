@@ -14,6 +14,9 @@ const jwt = require('jsonwebtoken');
 
 const app = express();
 
+// Trust reverse proxy headers (Render / Cloudflare / Nginx) so rate limits apply per client IP
+app.set('trust proxy', 1);
+
 // Disable x-powered-by header
 app.disable('x-powered-by');
 
@@ -95,7 +98,8 @@ app.use(cors({
 // Rate Limiters
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 500,
+  max: 3000,
+  skip: () => process.env.NODE_ENV !== 'production',
   message: { message: 'Too many requests from this IP, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false
