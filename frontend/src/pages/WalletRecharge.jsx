@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import UserLayout from '../components/UserLayout';
+import ExpertLayout from '../layouts/ExpertLayout';
+import { useAuth } from '../context/AuthContext';
 import { 
   History, 
   Plus, 
@@ -22,6 +24,8 @@ import {
 import { getApiUrl } from '../utils/apiConfig';
 
 function WalletRecharge() {
+  const { user } = useAuth();
+  const LayoutWrapper = user?.role === 'EXPERT' ? ExpertLayout : UserLayout;
   const navigate = useNavigate();
   const [balance, setBalance] = useState(0);
   const [transactions, setTransactions] = useState([]);
@@ -292,7 +296,7 @@ function WalletRecharge() {
   });
 
   return (
-    <UserLayout title="My Wallet" subtitle="Manage your funds and transactions">
+    <LayoutWrapper title="My Wallet" subtitle="Manage your funds and transactions">
       <div className="flex flex-col gap-5 w-full max-w-5xl mx-auto pb-10">
         
         {/* Top Cards: Available Balance & Add Money */}
@@ -748,7 +752,7 @@ function WalletRecharge() {
         </div>
 
       </div>
-    </UserLayout>
+    </LayoutWrapper>
   );
 }
 

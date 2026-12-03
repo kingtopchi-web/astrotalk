@@ -4,7 +4,7 @@ import {
   CreditCard, ShieldCheck, CheckCircle2, AlertTriangle, XCircle,
   RefreshCw, Save, ArrowRightLeft, Send, BarChart3, Clock, Check,
   ExternalLink, Info, Activity, Radio, Copy, Building2, Wallet,
-  Sparkles, CheckCheck, ChevronRight, Zap, ArrowUpRight
+  Sparkles, CheckCheck, ChevronRight, Zap, ArrowUpRight, Eye
 } from 'lucide-react';
 import { ADMIN_API_URL } from '../utils/apiConfig';
 
@@ -332,8 +332,8 @@ export default function RazorpayManagement() {
               <Zap size={13} className="text-indigo-400" />
               <span>Multi-Merchant Gateway Architecture</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Razorpay Accounts & Payouts Hub
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+              Razorpay Accounts &amp; Payouts Hub
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
               Orchestrate 3 independent Razorpay merchant accounts for customer payment collections, automated payout settlements, and real-time ledger accounting.
@@ -889,16 +889,16 @@ export default function RazorpayManagement() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse min-w-[720px]">
+                <table className="w-full text-left text-xs border-collapse min-w-[1040px]">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/50 text-slate-500 font-bold uppercase tracking-wider">
-                      <th className="px-5 py-3.5">Expert</th>
-                      <th className="px-5 py-3.5">Amount</th>
-                      <th className="px-5 py-3.5">Bank Details</th>
-                      <th className="px-5 py-3.5">Account</th>
-                      <th className="px-5 py-3.5">Status</th>
-                      <th className="px-5 py-3.5">Date</th>
-                      <th className="px-5 py-3.5 text-right">Actions</th>
+                      <th className="px-5 py-3.5 whitespace-nowrap">Expert</th>
+                      <th className="px-5 py-3.5 whitespace-nowrap">Amount</th>
+                      <th className="px-5 py-3.5 whitespace-nowrap">Bank Details</th>
+                      <th className="px-5 py-3.5 whitespace-nowrap">Account</th>
+                      <th className="px-5 py-3.5 whitespace-nowrap">Status</th>
+                      <th className="px-5 py-3.5 whitespace-nowrap">Date</th>
+                      <th className="px-5 py-3.5 text-right whitespace-nowrap min-w-[240px]">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -941,7 +941,7 @@ export default function RazorpayManagement() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-5 py-4">
+                          <td className="px-5 py-4 whitespace-nowrap align-middle">
                             <span className="text-base font-black text-slate-900">₹{Number(p.amount).toLocaleString('en-IN')}</span>
                           </td>
                           <td className="px-5 py-4 font-mono text-[11px]">
@@ -979,13 +979,13 @@ export default function RazorpayManagement() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-5 py-4">
-                            <span className="font-mono font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded text-[11px]">
+                          <td className="px-5 py-4 whitespace-nowrap align-middle">
+                            <span className="font-mono font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded text-[11px] inline-block">
                               {p.accountCode}
                             </span>
                           </td>
-                          <td className="px-5 py-4">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          <td className="px-5 py-4 align-middle">
+                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider inline-block whitespace-nowrap ${
                               p.status === 'PROCESSED'
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : (p.status === 'CANCELLED' || p.status === 'FAILED'
@@ -1001,12 +1001,12 @@ export default function RazorpayManagement() {
                               <p className="text-[10px] text-slate-400 font-mono mt-0.5 truncate max-w-[120px]">{p.providerPayoutId}</p>
                             )}
                           </td>
-                          <td className="px-5 py-4 text-slate-500 whitespace-nowrap text-[11px]">
+                          <td className="px-5 py-4 text-slate-500 whitespace-nowrap text-[11px] align-middle">
                             {new Date(p.createdAt).toLocaleDateString()}
                           </td>
-                          <td className="px-5 py-4 text-right">
+                          <td className="px-5 py-4 text-right align-middle whitespace-nowrap">
                             {canTakeAction ? (
-                              <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                              <div className="inline-flex flex-col items-end gap-2 min-w-[220px]">
                                 {!isBankVerified ? (
                                   <div className="text-right">
                                     <span className="text-[11px] font-bold text-amber-600 block">
@@ -1017,46 +1017,48 @@ export default function RazorpayManagement() {
                                     </span>
                                   </div>
                                 ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleProcessPayout(p._id, 'auto_razorpay', p.accountCode)}
-                                      disabled={isProcessingThis}
-                                      className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50 cursor-pointer flex items-center gap-1"
-                                      title="Transfer funds directly through RazorpayX API"
-                                    >
-                                      {isProcessingThis ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
-                                      <span>{p.status === 'FAILED' ? 'Retry via Razorpay' : 'Pay via Razorpay'}</span>
-                                    </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleProcessPayout(p._id, 'auto_razorpay', p.accountCode)}
+                                    disabled={isProcessingThis}
+                                    className="w-full px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                                    title="Transfer funds directly through RazorpayX API"
+                                  >
+                                    {isProcessingThis ? <RefreshCw size={12} className="animate-spin shrink-0" /> : <Send size={12} className="shrink-0" />}
+                                    <span>{p.status === 'FAILED' ? 'Retry via Razorpay' : 'Pay via Razorpay'}</span>
+                                  </button>
+                                )}
+                                <div className="flex items-center justify-end gap-1.5 w-full flex-nowrap">
+                                  {isBankVerified && (
                                     <button
                                       type="button"
                                       onClick={() => handleProcessPayout(p._id, 'manual_transfer')}
                                       disabled={isProcessingThis}
-                                      className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
+                                      className="flex-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap text-center"
                                       title="Mark as paid if you transferred funds manually via UPI/NetBanking"
                                     >
                                       <span>Mark Paid</span>
                                     </button>
-                                  </>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickUpdateBank(p)}
-                                  disabled={isProcessingThis}
-                                  className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
-                                  title="Edit expert's bank IFSC or account details"
-                                >
-                                  <span>Edit IFSC</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRejectPayout(p._id)}
-                                  disabled={isProcessingThis}
-                                  className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
-                                  title="Reject payout request"
-                                >
-                                  <span>Reject</span>
-                                </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickUpdateBank(p)}
+                                    disabled={isProcessingThis}
+                                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg text-[11px] font-semibold transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    title="Edit expert's bank IFSC or account details"
+                                  >
+                                    <span>Edit IFSC</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRejectPayout(p._id)}
+                                    disabled={isProcessingThis}
+                                    className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    title="Reject payout request"
+                                  >
+                                    <span>Reject</span>
+                                  </button>
+                                </div>
                               </div>
                             ) : (
                               <span className={`text-[11px] font-bold ${p.status === 'PROCESSED' ? 'text-emerald-600' : 'text-slate-400'}`}>

@@ -23,12 +23,7 @@ function Header() {
     fetch(getApiUrl('/public/categories'))
       .then(res => res.json())
       .then(data => setCategories(Array.isArray(data) ? data : []))
-      .catch(() => {
-        fetch('https://experthub.nextgoodtechnologies.in/api/public/categories')
-          .then(res => res.json())
-          .then(data => setCategories(Array.isArray(data) ? data : []))
-          .catch(err => console.error(err));
-      });
+      .catch(err => console.error(err));
   }, []);
 
   useEffect(() => {

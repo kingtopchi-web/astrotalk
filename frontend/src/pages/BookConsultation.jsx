@@ -5,6 +5,7 @@ import Header from '../components/Header';
 import { ArrowLeft, ArrowRight, BadgeCheck, Star, Calendar as CalendarIcon, Clock, Video, Phone, MessageSquare, ShieldCheck, ChevronLeft, ChevronRight, Lock, Wallet } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getApiUrl } from '../utils/apiConfig';
+import { isExpertServiceAvailable, getFirstAvailableServiceMode } from '../utils/serviceAvailability';
 
 function BookConsultation() {
   const { id } = useParams();
@@ -58,7 +59,14 @@ function BookConsultation() {
         const results = await Promise.all(promises);
         
         if (id && results[0]) {
-          setExpert(results[0].data);
+          const loadedExpert = results[0].data;
+          setExpert(loadedExpert);
+          if (!isExpertServiceAvailable(loadedExpert, consultationType)) {
+            const firstMode = getFirstAvailableServiceMode(loadedExpert, ['video', 'audio', 'chat']);
+            if (firstMode === 'audio') setConsultationType('Voice Call');
+            else if (firstMode === 'chat') setConsultationType('Chat');
+            else if (firstMode === 'video') setConsultationType('Video Call');
+          }
         }
         if (user && token && results[1]) {
           setWalletBalance(results[1].data.balance || 0);
@@ -550,35 +558,46 @@ function BookConsultation() {
                   <p className="text-sm font-bold text-slate-900 mb-3">Consultation Type</p>
                   
                   {[
-                    { id: 'Video Call', icon: Video, desc: 'Face-to-face consultation via video call' },
-                    { id: 'Voice Call', icon: Phone, desc: 'Talk with expert via voice call' },
-                    { id: 'Chat', icon: MessageSquare, desc: 'Get expert advice via text chat' }
-                  ].map((type) => (
+                    { id: 'Video Call', key: 'video', icon: Video, desc: 'Face-to-face consultation via video call' },
+                    { id: 'Voice Call', key: 'audio', icon: Phone, desc: 'Talk with expert via voice call' },
+                    { id: 'Chat', key: 'chat', icon: MessageSquare, desc: 'Get expert advice via text chat' }
+                  ].map((type) => {
+                    const isModeAvailable = isExpertServiceAvailable(expert, type.key);
+                    return (
                     <div 
                       key={type.id}
-                      onClick={() => setConsultationType(type.id)}
-                      className={`flex items-start p-4 rounded-2xl cursor-pointer transition-all border ${Number(
-                        consultationType === type.id 
-                          ? 'border-blue-600 bg-blue-50/50 shadow-sm ring-1 ring-blue-600' 
-                          : 'border-slate-200 bg-white hover:border-blue-300'
-                      ).toFixed(2)}`}
+                      onClick={() => isModeAvailable && setConsultationType(type.id)}
+                      className={`flex items-start p-4 rounded-2xl transition-all border ${
+                        !isModeAvailable
+                          ? 'border-slate-200 bg-slate-100/80 opacity-75 cursor-not-allowed'
+                          : consultationType === type.id 
+                          ? 'border-blue-600 bg-blue-50/50 shadow-sm ring-1 ring-blue-600 cursor-pointer' 
+                          : 'border-slate-200 bg-white hover:border-blue-300 cursor-pointer'
+                      }`}
                     >
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mr-4 ${Number(
-                        consultationType === type.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
-                      ).toFixed(2)}`}>
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mr-4 ${
+                        !isModeAvailable ? 'bg-slate-200 text-slate-400' : consultationType === type.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
+                      }`}>
                         <type.icon size={20} />
                       </div>
                       <div className="flex-1">
-                        <h4 className={`text-sm font-bold mb-1 ${consultationType === type.id ? 'text-blue-900' : 'text-slate-900'}`}>{type.id}</h4>
-                        <p className={`text-xs font-medium leading-relaxed ${consultationType === type.id ? 'text-blue-700' : 'text-slate-500'}`}>{type.desc}</p>
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <h4 className={`text-sm font-bold ${!isModeAvailable ? 'text-slate-400 line-through' : consultationType === type.id ? 'text-blue-900' : 'text-slate-900'}`}>{type.id}</h4>
+                          {!isModeAvailable && (
+                            <span className="text-[10px] font-extrabold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
+                              Not Available Now
+                            </span>
+                          )}
+                        </div>
+                        <p className={`text-xs font-medium leading-relaxed ${!isModeAvailable ? 'text-slate-400' : consultationType === type.id ? 'text-blue-700' : 'text-slate-500'}`}>{type.desc}</p>
                       </div>
-                      <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-2 ${Number(
-                        consultationType === type.id ? 'border-blue-600' : 'border-slate-300'
-                      ).toFixed(2)}`}>
-                        {consultationType === type.id && <div className="w-2.5 h-2.5 rounded-full bg-blue-600"></div>}
+                      <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-2 ${
+                        !isModeAvailable ? 'border-slate-200' : consultationType === type.id ? 'border-blue-600' : 'border-slate-300'
+                      }`}>
+                        {isModeAvailable && consultationType === type.id && <div className="w-2.5 h-2.5 rounded-full bg-blue-600"></div>}
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
                 
                 {/* Notes */}

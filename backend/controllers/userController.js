@@ -46,7 +46,7 @@ exports.getSavedExperts = async (req, res) => {
   try {
     let user = await User.findById(req.user._id).populate({
       path: 'savedExperts',
-      select: 'name profileImage specialty categoryId subCategoryId pricePerMinute hourlyRate rates rating onlineStatus isVerified bio experience',
+      select: 'name profileImage specialty categoryId subCategoryId pricePerMinute hourlyRate rates consultationServices rating onlineStatus isVerified bio experience',
       populate: [
         { path: 'categoryId', select: 'name' },
         { path: 'subCategoryId', select: 'name' }
@@ -55,7 +55,7 @@ exports.getSavedExperts = async (req, res) => {
     if (!user) {
       user = await Expert.findById(req.user._id).populate({
         path: 'savedExperts',
-        select: 'name profileImage specialty categoryId subCategoryId pricePerMinute hourlyRate rates rating onlineStatus isVerified bio experience',
+        select: 'name profileImage specialty categoryId subCategoryId pricePerMinute hourlyRate rates consultationServices rating onlineStatus isVerified bio experience',
         populate: [
           { path: 'categoryId', select: 'name' },
           { path: 'subCategoryId', select: 'name' }
@@ -137,7 +137,7 @@ exports.getPublicExpertById = async (req, res) => {
       verificationStatus: 'APPROVED',
       status: 'ACTIVE'
     })
-      .select('name specialty qualification specialization experience bio languages country rates pricePerMinute rating reviewsCount profileImage categoryId subCategoryId onlineStatus status verificationStatus availability')
+      .select('name specialty qualification specialization experience bio languages country rates consultationServices pricePerMinute rating reviewsCount profileImage categoryId subCategoryId onlineStatus status verificationStatus availability')
       .populate('categoryId', 'name slug')
       .populate('subCategoryId', 'name slug');
 

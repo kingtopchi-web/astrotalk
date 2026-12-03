@@ -743,7 +743,7 @@ function Home() {
   useEffect(() => {
     const fetchCategories = async () => {
       try {
-        const res = await axios.get('https://experthub.nextgoodtechnologies.in/api/public/categories');
+        const res = await axios.get(getApiUrl('/public/categories'));
         if (res.data) setDbCategories(res.data);
       } catch (err) {
         console.error('Failed to fetch categories', err);

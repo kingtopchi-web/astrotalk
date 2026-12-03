@@ -6,7 +6,7 @@ import {
   MessageSquare, Video, Bell, CreditCard, ArrowLeftRight, RefreshCw,
   TrendingUp, Star, Settings, User as UserIcon, LogOut, Menu, X,
   Search, ChevronDown, ChevronRight, CalendarClock, CheckCircle,
-  XCircle, Clock, Mail, ShoppingBag, ShieldCheck, Ticket
+  XCircle, Clock, Mail, ShoppingBag, ShieldCheck, Ticket, Flag
 } from 'lucide-react';
 import AdminNotificationDropdown from '../components/AdminNotificationDropdown';
 import AdminSearchBar from '../components/AdminSearchBar';
@@ -32,6 +32,7 @@ export const ROUTE_PERMISSION_MAP = {
   '/messages': 'support',
   '/contact-inquiries': 'inquiries',
   '/reviews': 'reviews',
+  '/reports': 'support',
   '/video-sessions': 'consultations',
   '/notifications': 'notifications',
   '/transactions': 'finance',
@@ -112,10 +113,11 @@ const buildNav = (stats = {}, adminUser = {}) => {
     {
       section: 'COMMUNICATION',
       icon: MessageSquare,
-      badge: (stats.pendingInquiries > 0 || stats.flaggedReviews > 0) ? (stats.pendingInquiries || 0) + (stats.flaggedReviews || 0) : undefined,
+      badge: (stats.pendingInquiries > 0 || stats.flaggedReviews > 0 || stats.pendingReports > 0) ? (stats.pendingInquiries || 0) + (stats.flaggedReviews || 0) + (stats.pendingReports || 0) : undefined,
       badgeColor: 'orange',
       items: [
         { name: 'Support Tickets', path: '/messages', icon: MessageSquare },
+        { name: 'Reports & Complaints', path: '/reports', icon: Flag, badge: stats.pendingReports > 0 ? stats.pendingReports : undefined, badgeColor: 'red' },
         { name: 'Contact Inquiries', path: '/contact-inquiries', icon: Mail, badge: stats.pendingInquiries, badgeColor: 'orange' },
         { name: 'Review Moderation', path: '/reviews', icon: Star, badge: stats.flaggedReviews > 0 ? stats.flaggedReviews : undefined, badgeColor: 'orange' },
         { name: 'Notifications', path: '/notifications', icon: Bell },

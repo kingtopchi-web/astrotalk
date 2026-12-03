@@ -175,6 +175,8 @@ const publicRoutes = require('./routes/publicRoutes');
 app.use('/api/public', publicRoutes);
 const pushNotificationRoutes = require('./routes/pushNotificationRoutes');
 app.use('/api/push-notifications', pushNotificationRoutes);
+const reportRoutes = require('./routes/reportRoutes');
+app.use('/api/reports', reportRoutes);
 
 const { getCategoryRequirements, getDocumentFile } = require('./controllers/documentController');
 app.get('/api/categories/:categoryId/document-requirements', getCategoryRequirements);
@@ -267,7 +269,9 @@ const io = new Server(server, {
     origin: allowedOrigins,
     methods: ['GET', 'POST'],
     credentials: true
-  }
+  },
+  pingInterval: 25000,
+  pingTimeout: 60000 // Tolerate background browser throttling up to 60s before socket timeout
 });
 
 app.set('io', io);
@@ -294,9 +298,48 @@ io.use((socket, next) => {
   }
 });
 
-// Active expert socket tracking for automatic offline on disconnect
+// Active expert socket tracking for automatic offline on explicit browser close
 const activeExpertSockets = new Map(); // Map<expertIdStr, Set<socketId>>
 const expertDisconnectTimers = new Map(); // Map<expertIdStr, NodeJS.Timeout>
+const expertCloseIntents = new Map(); // Map<expertIdStr, number (timestamp)>
+
+const EXPLICIT_CLOSE_GRACE_MS = 8000; // 8s grace for page refresh; explicit tab/browser close marks offline quickly
+const BACKGROUND_DISCONNECT_GRACE_MS = 30 * 60 * 1000; // 30 mins grace if browser stays open in background while using another app
+
+const scheduleExpertOfflineCheck = (expertIdStr, delayMs, reasonLabel) => {
+  if (!expertIdStr) return;
+  if (expertDisconnectTimers.has(expertIdStr)) {
+    clearTimeout(expertDisconnectTimers.get(expertIdStr));
+  }
+
+  const timer = setTimeout(async () => {
+    expertDisconnectTimers.delete(expertIdStr);
+    expertCloseIntents.delete(expertIdStr);
+    // If still disconnected (no active sockets returned within grace period)
+    if (!activeExpertSockets.has(expertIdStr) || activeExpertSockets.get(expertIdStr).size === 0) {
+      console.log(`[Socket Auto-Offline] Expert ${expertIdStr} (${reasonLabel}). Auto-setting status to offline.`);
+      try {
+        const Expert = require('./models/Expert');
+        await Expert.findByIdAndUpdate(expertIdStr, { onlineStatus: 'offline' });
+        io.emit('expert_status_changed', { expertId: expertIdStr, onlineStatus: 'offline' });
+      } catch (err) {
+        console.error('[Socket Auto-Offline] Error updating expert status to offline:', err.message);
+      }
+    }
+  }, delayMs);
+
+  expertDisconnectTimers.set(expertIdStr, timer);
+};
+
+// Exposed for /api/expert/presence/closing (beforeunload keepalive signal)
+app.set('markExpertClosing', (expertIdStr) => {
+  if (!expertIdStr) return;
+  expertCloseIntents.set(expertIdStr, Date.now());
+  const socketSet = activeExpertSockets.get(expertIdStr);
+  if (!socketSet || socketSet.size === 0) {
+    scheduleExpertOfflineCheck(expertIdStr, EXPLICIT_CLOSE_GRACE_MS, 'explicit browser close');
+  }
+});
 
 io.on('connection', (socket) => {
   console.log(`User connected to socket: ${socket.id}`);
@@ -321,11 +364,12 @@ io.on('connection', (socket) => {
         const expertIdStr = userId.toString();
         socket.expertId = expertIdStr;
 
-        // Cancel any pending disconnect grace timer if expert refreshed or opened new tab
+        // Cancel any pending disconnect grace timer / close intent if expert refreshed or returned from background
         if (expertDisconnectTimers.has(expertIdStr)) {
           clearTimeout(expertDisconnectTimers.get(expertIdStr));
           expertDisconnectTimers.delete(expertIdStr);
         }
+        expertCloseIntents.delete(expertIdStr);
 
         // Add socket to active connections set
         if (!activeExpertSockets.has(expertIdStr)) {
@@ -707,7 +751,15 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Automatic Offline Handler when Expert closes tab/browser/app
+  // Explicit browser/tab close notification from frontend beforeunload
+  socket.on('expert_closing', () => {
+    const expertIdStr = socket.expertId || (socket.userRole === 'EXPERT' && socket.userId ? socket.userId.toString() : null);
+    if (expertIdStr) {
+      expertCloseIntents.set(expertIdStr, Date.now());
+    }
+  });
+
+  // Automatic Offline Handler: differentiates explicit browser close vs background app switching
   socket.on('disconnect', async (reason) => {
     console.log(`Socket disconnected: ${socket.id} (reason: ${reason})`);
     const expertIdStr = socket.expertId || (socket.userRole === 'EXPERT' && socket.userId ? socket.userId.toString() : null);
@@ -715,32 +767,24 @@ io.on('connection', (socket) => {
       const socketSet = activeExpertSockets.get(expertIdStr);
       socketSet.delete(socket.id);
 
-      // If all active tabs/windows for this expert are closed
-      if (socketSet.size === 0) {
-        activeExpertSockets.delete(expertIdStr);
+      // If another tab is still active, clear any single-tab close intent and keep online
+      if (socketSet.size > 0) {
+        expertCloseIntents.delete(expertIdStr);
+        return;
+      }
 
-        // Clear any previous timer
-        if (expertDisconnectTimers.has(expertIdStr)) {
-          clearTimeout(expertDisconnectTimers.get(expertIdStr));
-        }
+      // All active sockets for this expert are disconnected
+      activeExpertSockets.delete(expertIdStr);
 
-        // 25-second grace period: prevents flickering offline on quick page refresh
-        const timer = setTimeout(async () => {
-          expertDisconnectTimers.delete(expertIdStr);
-          // If still disconnected (no new tabs opened within 25 seconds)
-          if (!activeExpertSockets.has(expertIdStr) || activeExpertSockets.get(expertIdStr).size === 0) {
-            console.log(`[Socket Auto-Offline] Expert ${expertIdStr} closed website. Auto-setting status to offline.`);
-            try {
-              const Expert = require('./models/Expert');
-              await Expert.findByIdAndUpdate(expertIdStr, { onlineStatus: 'offline' });
-              io.emit('expert_status_changed', { expertId: expertIdStr, onlineStatus: 'offline' });
-            } catch (err) {
-              console.error('[Socket Auto-Offline] Error updating expert status to offline:', err.message);
-            }
-          }
-        }, 25000); // 25 seconds
+      const closeIntentAt = expertCloseIntents.get(expertIdStr);
+      const hasExplicitCloseIntent = Boolean(closeIntentAt && (Date.now() - closeIntentAt) < 15000);
 
-        expertDisconnectTimers.set(expertIdStr, timer);
+      if (hasExplicitCloseIntent) {
+        // Expert closed the tab/browser (8s grace period protects against F5 refresh)
+        scheduleExpertOfflineCheck(expertIdStr, EXPLICIT_CLOSE_GRACE_MS, 'explicit browser/tab close');
+      } else {
+        // Browser stayed open in background (e.g. expert opened another app on mobile) -> long grace period
+        scheduleExpertOfflineCheck(expertIdStr, BACKGROUND_DISCONNECT_GRACE_MS, 'background inactivity timeout');
       }
     }
   });

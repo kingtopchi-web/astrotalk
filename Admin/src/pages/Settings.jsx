@@ -1425,14 +1425,14 @@ export default function Settings() {
                     <div className="flex items-center gap-2">
                       <span className="text-lg">🎁</span>
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wide">
-                        1-Time Free Chat Consultation Rules
+                        1-Time Free Audio Consultation Rules
                       </h3>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-700">
                         Dynamic Admin Rule
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 dark:text-amber-100/90 mt-1">
-                      Allow a user to chat for free with an expert once per account ID. Time limit is strictly enforced: session terminates automatically on expiry. Zero charges deducted from user wallet, and zero payout to expert.
+                      Allow a user to have a free audio consultation with an expert once per account ID. Time limit is strictly enforced: session terminates automatically on expiry. Zero charges deducted from user wallet, and zero payout to expert.
                     </p>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -1450,7 +1450,7 @@ export default function Settings() {
                 <div className="pt-2 border-t border-amber-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                      Free Chat Duration Time Limit (Minutes)
+                      Free Audio Call Duration Time Limit (Minutes)
                     </label>
                     <p className="text-xs text-slate-500">
                       Duration allowed for free consultation. When timer hits 00:00, session immediately terminates.

@@ -33,6 +33,15 @@ router.patch('/consultations/:id/status', updateConsultationStatus);
 router.patch('/profile', updateMyExpertProfile);
 router.post('/resubmit', resubmitVerification);
 
+// Presence endpoint triggered via keepalive on explicit browser/tab close
+router.post('/presence/closing', (req, res) => {
+  const markExpertClosing = req.app.get('markExpertClosing');
+  if (typeof markExpertClosing === 'function' && req.user?._id) {
+    markExpertClosing(req.user._id.toString());
+  }
+  res.json({ success: true });
+});
+
 // Document management for expert
 router.get('/documents', getMyExpertDocuments);
 router.post('/documents/upload', uploadMyExpertDocument);

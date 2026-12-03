@@ -185,8 +185,10 @@
 }
 
 /* 5. Typography Contrast (High Luminance for Maximum Readability) */
-h1, h2, h3, h4, h5, h6 {
-  color: #0F172A;
+@layer base {
+  h1, h2, h3, h4, h5, h6 {
+    color: #0F172A;
+  }
 }
 
 .dark h1,
@@ -342,4 +344,42 @@ h1, h2, h3, h4, h5, h6 {
 .dark .shadow-lg,
 .dark .shadow-xs {
   box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* 10. Recharts Tooltips, Legends & Grid Contrast (Light + Dark Mode) */
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+}
+
+.recharts-tooltip-label {
+  color: #0F172A !important;
+  font-weight: 700 !important;
+  margin-bottom: 4px !important;
+}
+
+.dark .recharts-default-tooltip {
+  background-color: #0F172A !important;
+  border-color: #334155 !important;
+  color: #F8FAFC !important;
+  box-shadow: 0 12px 30px -4px rgba(0, 0, 0, 0.75) !important;
+}
+
+.dark .recharts-tooltip-label {
+  color: #FFFFFF !important;
+}
+
+.dark .recharts-tooltip-item,
+.dark .recharts-tooltip-item-list li,
+.dark .recharts-tooltip-item-name,
+.dark .recharts-tooltip-item-value {
+  color: #E2E8F0 !important;
+  font-weight: 600 !important;
+}
+
+.dark .recharts-legend-item-text {
+  color: #CBD5E1 !important;
+}
+
+.dark .recharts-cartesian-grid line {
+  stroke: #334155 !important;
 }

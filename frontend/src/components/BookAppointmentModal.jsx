@@ -4,6 +4,7 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getApiUrl } from '../utils/apiConfig';
+import { isExpertServiceAvailable, getFirstAvailableServiceMode } from '../utils/serviceAvailability';
 
 const QUICK_TIME_SLOTS = [
   '10:00 AM',
@@ -22,7 +23,11 @@ function BookAppointmentModal({ isOpen, onClose, expert, initialType = 'call' })
 
   // Convert initialType if passed as 'audio'
   const normalizedInitialType = (initialType === 'audio' || initialType === 'call') ? 'call' : initialType;
-  const [sessionType, setSessionType] = useState(normalizedInitialType); // 'call' (Voice Call) | 'video' | 'chat'
+  const fallbackMode = getFirstAvailableServiceMode(expert, ['audio', 'video', 'chat']);
+  const defaultSessionType = isExpertServiceAvailable(expert, normalizedInitialType)
+    ? normalizedInitialType
+    : (fallbackMode === 'audio' ? 'call' : (fallbackMode || normalizedInitialType));
+  const [sessionType, setSessionType] = useState(defaultSessionType); // 'call' (Voice Call) | 'video' | 'chat'
   
   // Date State: default today's date formatted YYYY-MM-DD
   const todayStr = new Date().toISOString().split('T')[0];
@@ -252,46 +257,67 @@ function BookAppointmentModal({ isOpen, onClose, expert, initialType = 'call' })
                   {/* Voice Call */}
                   <button
                     type="button"
-                    onClick={() => setSessionType('call')}
-                    className={`p-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                      sessionType === 'call'
-                        ? 'border-primary bg-primary/10 dark:bg-primary/20 text-on-background dark:text-white shadow-2xs ring-1 ring-primary'
-                        : 'border-border dark:border-slate-700 bg-surface-muted/30 dark:bg-slate-800/50 text-on-surface-variant hover:border-border-focus'
+                    disabled={!isExpertServiceAvailable(expert, 'audio')}
+                    onClick={() => isExpertServiceAvailable(expert, 'audio') && setSessionType('call')}
+                    className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
+                      !isExpertServiceAvailable(expert, 'audio')
+                        ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/40 text-slate-400 cursor-not-allowed opacity-75'
+                        : sessionType === 'call'
+                        ? 'border-primary bg-primary/10 dark:bg-primary/20 text-on-background dark:text-white shadow-2xs ring-1 ring-primary cursor-pointer'
+                        : 'border-border dark:border-slate-700 bg-surface-muted/30 dark:bg-slate-800/50 text-on-surface-variant hover:border-border-focus cursor-pointer'
                     }`}
                   >
-                    <Phone size={15} className={sessionType === 'call' ? 'text-primary' : 'text-emerald-500'} />
-                    <span className="text-xs font-bold">Voice Call</span>
-                    <span className="text-[10px] text-on-surface-variant dark:text-slate-400 font-semibold">₹{voiceRate}/min</span>
+                    <Phone size={15} className={!isExpertServiceAvailable(expert, 'audio') ? 'text-slate-400' : sessionType === 'call' ? 'text-primary' : 'text-emerald-500'} />
+                    <span className={`text-xs font-bold ${!isExpertServiceAvailable(expert, 'audio') ? 'line-through' : ''}`}>Voice Call</span>
+                    {!isExpertServiceAvailable(expert, 'audio') ? (
+                      <span className="text-[9px] text-rose-500 font-bold">Not Available Now</span>
+                    ) : (
+                      <span className="text-[10px] text-on-surface-variant dark:text-slate-400 font-semibold">₹{voiceRate}/min</span>
+                    )}
                   </button>
 
                   {/* Video Call */}
                   <button
                     type="button"
-                    onClick={() => setSessionType('video')}
-                    className={`p-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                      sessionType === 'video'
-                        ? 'border-primary bg-primary/10 dark:bg-primary/20 text-on-background dark:text-white shadow-2xs ring-1 ring-primary'
-                        : 'border-border dark:border-slate-700 bg-surface-muted/30 dark:bg-slate-800/50 text-on-surface-variant hover:border-border-focus'
+                    disabled={!isExpertServiceAvailable(expert, 'video')}
+                    onClick={() => isExpertServiceAvailable(expert, 'video') && setSessionType('video')}
+                    className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
+                      !isExpertServiceAvailable(expert, 'video')
+                        ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/40 text-slate-400 cursor-not-allowed opacity-75'
+                        : sessionType === 'video'
+                        ? 'border-primary bg-primary/10 dark:bg-primary/20 text-on-background dark:text-white shadow-2xs ring-1 ring-primary cursor-pointer'
+                        : 'border-border dark:border-slate-700 bg-surface-muted/30 dark:bg-slate-800/50 text-on-surface-variant hover:border-border-focus cursor-pointer'
                     }`}
                   >
-                    <Video size={15} className={sessionType === 'video' ? 'text-primary' : 'text-amber-500'} />
-                    <span className="text-xs font-bold">Video Call</span>
-                    <span className="text-[10px] text-on-surface-variant dark:text-slate-400 font-semibold">₹{videoRate}/min</span>
+                    <Video size={15} className={!isExpertServiceAvailable(expert, 'video') ? 'text-slate-400' : sessionType === 'video' ? 'text-primary' : 'text-amber-500'} />
+                    <span className={`text-xs font-bold ${!isExpertServiceAvailable(expert, 'video') ? 'line-through' : ''}`}>Video Call</span>
+                    {!isExpertServiceAvailable(expert, 'video') ? (
+                      <span className="text-[9px] text-rose-500 font-bold">Not Available Now</span>
+                    ) : (
+                      <span className="text-[10px] text-on-surface-variant dark:text-slate-400 font-semibold">₹{videoRate}/min</span>
+                    )}
                   </button>
 
                   {/* Chat */}
                   <button
                     type="button"
-                    onClick={() => setSessionType('chat')}
-                    className={`p-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                      sessionType === 'chat'
-                        ? 'border-primary bg-primary/10 dark:bg-primary/20 text-on-background dark:text-white shadow-2xs ring-1 ring-primary'
-                        : 'border-border dark:border-slate-700 bg-surface-muted/30 dark:bg-slate-800/50 text-on-surface-variant hover:border-border-focus'
+                    disabled={!isExpertServiceAvailable(expert, 'chat')}
+                    onClick={() => isExpertServiceAvailable(expert, 'chat') && setSessionType('chat')}
+                    className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
+                      !isExpertServiceAvailable(expert, 'chat')
+                        ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/40 text-slate-400 cursor-not-allowed opacity-75'
+                        : sessionType === 'chat'
+                        ? 'border-primary bg-primary/10 dark:bg-primary/20 text-on-background dark:text-white shadow-2xs ring-1 ring-primary cursor-pointer'
+                        : 'border-border dark:border-slate-700 bg-surface-muted/30 dark:bg-slate-800/50 text-on-surface-variant hover:border-border-focus cursor-pointer'
                     }`}
                   >
-                    <MessageCircle size={15} className={sessionType === 'chat' ? 'text-primary' : 'text-blue-500'} />
-                    <span className="text-xs font-bold">Chat</span>
-                    <span className="text-[10px] text-on-surface-variant dark:text-slate-400 font-semibold">₹{chatRate}/min</span>
+                    <MessageCircle size={15} className={!isExpertServiceAvailable(expert, 'chat') ? 'text-slate-400' : sessionType === 'chat' ? 'text-primary' : 'text-blue-500'} />
+                    <span className={`text-xs font-bold ${!isExpertServiceAvailable(expert, 'chat') ? 'line-through' : ''}`}>Chat</span>
+                    {!isExpertServiceAvailable(expert, 'chat') ? (
+                      <span className="text-[9px] text-rose-500 font-bold">Not Available Now</span>
+                    ) : (
+                      <span className="text-[10px] text-on-surface-variant dark:text-slate-400 font-semibold">₹{chatRate}/min</span>
+                    )}
                   </button>
                 </div>
               </div>

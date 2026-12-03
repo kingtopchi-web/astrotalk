@@ -104,8 +104,8 @@ exports.updateMyExpertProfile = async (req, res) => {
       'categoryId', 'subCategoryId',
       'specialty', 'qualification', 'specialization',
       'experience', 'bio', 'languages',
-      'rates', 'onlineStatus', 'availability',
-      'latitude', 'longitude', 'location', 'country'
+      'rates', 'consultationServices', 'onlineStatus', 'availability',
+      'latitude', 'longitude', 'location', 'country', 'timezone'
     ];
 
     const updates = {};
@@ -163,8 +163,25 @@ exports.updateMyExpertProfile = async (req, res) => {
       }
     }
 
+    if (req.body.city !== undefined || req.body.state !== undefined) {
+      if (!updates.location) {
+        updates.location = {};
+      }
+      if (req.body.city !== undefined) updates.location.city = String(req.body.city).trim();
+      if (req.body.state !== undefined) updates.location.state = String(req.body.state).trim();
+    }
+
     const existingExpert = await Expert.findById(req.user._id);
     if (!existingExpert) return res.status(404).json({ message: 'Expert not found' });
+
+    if (updates.location) {
+      const prevLocation = existingExpert.location?.toObject ? existingExpert.location.toObject() : (existingExpert.location || {});
+      updates.location = {
+        ...prevLocation,
+        ...updates.location,
+        type: 'Point'
+      };
+    }
 
     if (existingExpert.status === 'SUSPENDED') {
       if (
@@ -195,10 +212,14 @@ exports.updateMyExpertProfile = async (req, res) => {
       .populate('categoryId', 'name slug')
       .populate('subCategoryId', 'name slug');
 
-    if (updates.onlineStatus !== undefined) {
+    if (updates.onlineStatus !== undefined || updates.consultationServices !== undefined) {
       const io = req.app.get('io');
       if (io) {
-        io.emit('expert_status_changed', { expertId: expert._id.toString(), onlineStatus: expert.onlineStatus });
+        io.emit('expert_status_changed', {
+          expertId: expert._id.toString(),
+          onlineStatus: expert.onlineStatus,
+          consultationServices: expert.consultationServices
+        });
       }
     }
 

@@ -17,6 +17,9 @@ export const useAuth = () => useContext(AuthContext);
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [moderationAlert, setModerationAlert] = useState(null);
+
+  const clearModerationAlert = () => setModerationAlert(null);
 
   useEffect(() => {
     // 1. Immediately clean up any previous huge items causing QuotaExceededError
@@ -152,26 +155,186 @@ export const AuthProvider = ({ children }) => {
     });
   };
 
-  // Real-time socket sync for expert bank verification updates
+  // Real-time socket sync + moderation enforcement + presence lifecycle
   useEffect(() => {
-    if (!user?._id || user.role !== 'EXPERT') return;
+    if (!user?._id) return;
+    const isExpert = user.role === 'EXPERT';
     let socket = null;
     try {
       socket = createSocket();
-      socket.emit('join_user', user._id);
+      socket.on('connect', () => {
+        socket.emit('join_user', user._id);
+      });
+      if (socket.connected) {
+        socket.emit('join_user', user._id);
+      }
       socket.on('bank_status_updated', (data) => {
-        if (data?.bankDetails) {
+        if (isExpert && data?.bankDetails) {
           updateUser({ bankDetails: data.bankDetails });
         }
+      });
+
+      socket.on('account_warning', (data) => {
+        setModerationAlert({
+          type: 'WARNING',
+          title: data?.title || 'Official Moderation Warning',
+          message: data?.message,
+          reason: data?.reason,
+          noticeMessage: data?.noticeMessage
+        });
+      });
+
+      socket.on('account_suspended', (data) => {
+        const suspensionDetails = {
+          isSuspended: true,
+          type: data?.type || 'TEMPORARY',
+          reason: data?.reason || '',
+          noticeMessage: data?.noticeMessage || '',
+          suspendedAt: data?.suspendedAt || new Date().toISOString(),
+          suspendedUntil: data?.suspendedUntil || null
+        };
+        if (isExpert) {
+          updateUser({ status: 'SUSPENDED', onlineStatus: 'offline', suspensionDetails });
+        } else {
+          logout();
+        }
+        setModerationAlert({
+          type: 'SUSPENDED',
+          title: 'Account Temporarily Suspended',
+          message: data?.message,
+          reason: suspensionDetails.reason,
+          noticeMessage: suspensionDetails.noticeMessage,
+          suspendedUntil: suspensionDetails.suspendedUntil
+        });
+      });
+
+      socket.on('account_blocked', (data) => {
+        logout();
+        setModerationAlert({
+          type: 'BLOCKED',
+          title: 'Account Permanently Blocked',
+          message: data?.message,
+          reason: data?.reason,
+          noticeMessage: data?.noticeMessage
+        });
+      });
+
+      socket.on('account_reinstated', () => {
+        updateUser({
+          status: 'ACTIVE',
+          suspensionDetails: {
+            isSuspended: false,
+            type: 'NONE',
+            reason: '',
+            noticeMessage: ''
+          }
+        });
+        setModerationAlert({
+          type: 'REINSTATED',
+          title: 'Account Restored',
+          message: 'Your account has been reinstated by Administration.'
+        });
       });
     } catch (err) {
       console.warn('AuthContext socket error:', err);
     }
+
+    // Reconnect promptly when expert returns from another app / backgrounded browser
+    const handleReturnToForeground = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (socket && socket.disconnected) {
+        socket.connect();
+      }
+    };
+
+    // Only fire closing signal on actual tab/browser unload (NOT when minimizing/switching apps)
+    const handleBrowserClose = () => {
+      try {
+        if (socket?.connected) {
+          socket.emit('expert_closing');
+        }
+        const token = localStorage.getItem('token');
+        if (token) {
+          fetch(getApiUrl('/expert/presence/closing'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`
+            },
+            body: '{}',
+            keepalive: true
+          }).catch(() => {});
+        }
+      } catch (e) {}
+    };
+
+    if (isExpert) {
+      document.addEventListener('visibilitychange', handleReturnToForeground);
+      window.addEventListener('focus', handleReturnToForeground);
+      window.addEventListener('online', handleReturnToForeground);
+      window.addEventListener('beforeunload', handleBrowserClose);
+    }
+
     return () => {
+      if (isExpert) {
+        document.removeEventListener('visibilitychange', handleReturnToForeground);
+        window.removeEventListener('focus', handleReturnToForeground);
+        window.removeEventListener('online', handleReturnToForeground);
+        window.removeEventListener('beforeunload', handleBrowserClose);
+      }
       if (socket) {
+        socket.off('connect');
         socket.off('bank_status_updated');
+        socket.off('account_warning');
+        socket.off('account_suspended');
+        socket.off('account_blocked');
+        socket.off('account_reinstated');
         socket.disconnect();
       }
+    };
+  }, [user?._id, user?.role]);
+
+  // Global Axios 403 moderation interceptor (catches blocked/suspended requests immediately)
+  useEffect(() => {
+    const interceptorId = axios.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        const status = error?.response?.status;
+        const data = error?.response?.data;
+        if (status === 403 && data?.code) {
+          if (data.code === 'ACCOUNT_BLOCKED') {
+            logout();
+            setModerationAlert({
+              type: 'BLOCKED',
+              title: 'Account Permanently Blocked',
+              message: data.message || 'Your account has been permanently blocked by Administration.'
+            });
+          } else if (data.code === 'ACCOUNT_SUSPENDED') {
+            if (user?.role === 'EXPERT') {
+              updateUser({
+                status: 'SUSPENDED',
+                onlineStatus: 'offline',
+                suspensionDetails: data.suspensionDetails || { isSuspended: true }
+              });
+            } else if (user?._id) {
+              logout();
+            }
+            setModerationAlert({
+              type: 'SUSPENDED',
+              title: 'Account Temporarily Suspended',
+              message: data.message,
+              reason: data.suspensionDetails?.reason,
+              noticeMessage: data.suspensionDetails?.noticeMessage,
+              suspendedUntil: data.suspensionDetails?.suspendedUntil
+            });
+          }
+        }
+        return Promise.reject(error);
+      }
+    );
+
+    return () => {
+      axios.interceptors.response.eject(interceptorId);
     };
   }, [user?._id, user?.role]);
 
@@ -181,7 +344,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ auth, token: auth.token, user, login, logout, updateUser, loading }}>
+    <AuthContext.Provider value={{ auth, token: auth.token, user, login, logout, updateUser, loading, moderationAlert, clearModerationAlert }}>
       {!loading && children}
     </AuthContext.Provider>
   );

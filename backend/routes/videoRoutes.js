@@ -6,9 +6,9 @@ const videoController = require('../controllers/videoController');
 // All routes require authentication
 router.use(protect);
 
-// User endpoints
-router.post('/sessions/:consultationId/join', authorizeRoles('USER'), videoController.userJoinSession);
-router.post('/sessions/:consultationId/leave', authorizeRoles('USER'), videoController.userLeaveSession);
+// Caller endpoints (supports both USER and EXPERT calling another expert)
+router.post('/sessions/:consultationId/join', authorizeRoles('USER', 'EXPERT'), videoController.userJoinSession);
+router.post('/sessions/:consultationId/leave', authorizeRoles('USER', 'EXPERT'), videoController.userLeaveSession);
 
 // Expert endpoints
 router.get('/expert/waiting', authorizeRoles('EXPERT'), videoController.getWaitingUsers);

@@ -8,6 +8,7 @@ import { usePlatformSettings } from '../context/PlatformSettingsContext';
 import { fetchFreeChatConfig, getApiUrl } from '../utils/apiConfig';
 import { getCachedUserLocation, requestUserLocation } from '../utils/userLocation';
 import { createSocket } from '../utils/socket';
+import { isExpertServiceAvailable } from '../utils/serviceAvailability';
 import FreeCallShareModal from '../components/FreeCallShareModal';
 import BookAppointmentModal from '../components/BookAppointmentModal';
 
@@ -21,11 +22,12 @@ function ExpertDiscovery() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const queryParams = new URLSearchParams(useLocation().search);
-  const modeParam = queryParams.get('mode');
+  const modeParam = (queryParams.get('mode') || '').toLowerCase();
+  const normalizedModeParam = ['chat', 'audio', 'video'].includes(modeParam) ? modeParam : '';
   const catParam = queryParams.get('categoryId');
   const searchParam = queryParams.get('search');
   const [search, setSearch] = useState(searchParam || '');
-  const [consultationMode, setConsultationMode] = useState(modeParam || '');
+  const [consultationMode, setConsultationMode] = useState(normalizedModeParam);
   const [selectedCategory, setSelectedCategory] = useState(catParam || '');
   const [selectedSubCategory, setSelectedSubCategory] = useState('');
   const [page, setPage] = useState(1);
@@ -88,7 +90,11 @@ function ExpertDiscovery() {
         if (!data?.expertId) return;
         setExperts(prev => prev.map(exp => {
           if (exp._id?.toString() === data.expertId.toString()) {
-            return { ...exp, onlineStatus: data.onlineStatus };
+            return {
+              ...exp,
+              ...(data.onlineStatus !== undefined ? { onlineStatus: data.onlineStatus } : {}),
+              ...(data.consultationServices ? { consultationServices: data.consultationServices } : {})
+            };
           }
           return exp;
         }));
@@ -260,6 +266,11 @@ function ExpertDiscovery() {
       return;
     }
 
+    if (!isExpertServiceAvailable(expert, type)) {
+      showToast('Not Available Now', 'info');
+      return;
+    }
+
     setSelectedExpert(expert);
     setCallType(type);
     
@@ -379,6 +390,11 @@ function ExpertDiscovery() {
   };
 
   useEffect(() => {
+    setConsultationMode(normalizedModeParam);
+    setPage(1);
+  }, [normalizedModeParam]);
+
+  useEffect(() => {
     if (catParam) {
       setSelectedCategory(catParam);
     }
@@ -461,8 +477,17 @@ function ExpertDiscovery() {
     document.body.removeChild(link);
   };
 
+  const pageMeta =
+    consultationMode === 'chat'
+      ? { title: 'Chat with an Expert', subtitle: 'Start an instant 1-on-1 chat session with verified professionals.' }
+      : consultationMode === 'audio'
+      ? { title: 'Voice Call with an Expert', subtitle: 'Connect directly via audio call with verified professionals.' }
+      : consultationMode === 'video'
+      ? { title: 'Video Call with an Expert', subtitle: 'Start a live face-to-face video consultation with verified professionals.' }
+      : { title: 'Find an Expert', subtitle: 'Browse verified professionals ready to help you.' };
+
   return (
-    <UserLayout title="Find an Expert" subtitle="Browse verified professionals ready to help you.">
+    <UserLayout title={pageMeta.title} subtitle={pageMeta.subtitle}>
       <div className="bg-surface border border-border-color rounded-xl p-3.5 sm:p-4 mb-4 shadow-sm">
         {/* Dynamic Toolbar */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
@@ -501,6 +526,26 @@ function ExpertDiscovery() {
                         {subCategories.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
                       </select>
                     )}
+
+                    <select
+                      value={consultationMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value;
+                        setConsultationMode(nextMode);
+                        setPage(1);
+                        const nextParams = new URLSearchParams(window.location.search);
+                        if (nextMode) nextParams.set('mode', nextMode);
+                        else nextParams.delete('mode');
+                        const qs = nextParams.toString();
+                        navigate(qs ? `/experts?${qs}` : '/experts', { replace: true });
+                      }}
+                      className="py-1.5 px-3 border border-border-color rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-orange-400 bg-surface font-medium"
+                    >
+                      <option value="">All Consultation Modes</option>
+                      <option value="chat">Chat Only</option>
+                      <option value="audio">Voice Call Only</option>
+                      <option value="video">Video Call Only</option>
+                    </select>
                   </div>
                 )}
               </div>
@@ -664,7 +709,11 @@ function ExpertDiscovery() {
                         <div className="flex items-center gap-2">
                           <div className="text-right">
                             <span className="text-sm font-extrabold text-on-surface tracking-tight">
-                              ₹{Math.max(5, expert.rates?.chat || expert.pricePerMinute || 5)}
+                              ₹{consultationMode === 'video'
+                                ? Math.max(20, expert.rates?.video || expert.pricePerMinute || 20)
+                                : consultationMode === 'audio'
+                                ? Math.max(10, expert.rates?.audio || expert.pricePerMinute || 10)
+                                : Math.max(5, expert.rates?.chat || expert.pricePerMinute || 5)}
                             </span>
                             <span className="text-[11px] text-on-surface/50 font-medium">/min</span>
                           </div>
@@ -696,44 +745,133 @@ function ExpertDiscovery() {
 
                       {/* Action Buttons */}
                       {expert.onlineStatus === 'online' ? (
-                        <div className="grid grid-cols-3 gap-1.5 w-full">
-                          <button 
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); openCallModal(expert, 'chat'); }}
-                            className="bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50 text-xs font-bold py-2 px-1 rounded-md flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs"
-                          >
-                            <MessageSquare size={11} className="shrink-0" />
-                            <span>Chat</span>
-                          </button>
-                          <button 
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); openCallModal(expert, 'audio'); }}
-                            className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 text-xs font-bold py-2 px-1 rounded-md flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs"
-                          >
-                            <Phone size={11} className="shrink-0" />
-                            <span>Call</span>
-                          </button>
-                          <button 
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); openCallModal(expert, 'video'); }}
-                            className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold py-2 px-1 rounded-md flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs"
-                          >
-                            <Video size={11} className="shrink-0" />
-                            <span>Video</span>
-                          </button>
-                        </div>
+                        consultationMode ? (
+                          isExpertServiceAvailable(expert, consultationMode) ? (
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); openCallModal(expert, consultationMode); }}
+                              className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-sm ${
+                                consultationMode === 'chat'
+                                  ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                                  : consultationMode === 'audio'
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'bg-amber-500 hover:bg-amber-600 text-white'
+                              }`}
+                            >
+                              {consultationMode === 'chat' && <MessageSquare size={15} className="shrink-0" />}
+                              {consultationMode === 'audio' && <Phone size={15} className="shrink-0" />}
+                              {consultationMode === 'video' && <Video size={15} className="shrink-0" />}
+                              <span>
+                                {consultationMode === 'chat'
+                                  ? 'Chat Now'
+                                  : consultationMode === 'audio'
+                                  ? 'Voice Call Now'
+                                  : 'Video Call Now'}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              onClick={(e) => e.stopPropagation()}
+                              title={`${consultationMode === 'chat' ? 'Chat' : consultationMode === 'audio' ? 'Voice Call' : 'Video Call'} - Not Available Now`}
+                              className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-2 cursor-not-allowed opacity-80 select-none"
+                            >
+                              <span className="flex items-center gap-1 line-through">
+                                {consultationMode === 'chat' && <MessageSquare size={13} />}
+                                {consultationMode === 'audio' && <Phone size={13} />}
+                                {consultationMode === 'video' && <Video size={13} />}
+                                <span>{consultationMode === 'chat' ? 'Chat' : consultationMode === 'audio' ? 'Voice Call' : 'Video Call'}</span>
+                              </span>
+                              <span className="text-[11px] font-semibold text-rose-500 dark:text-rose-400 whitespace-nowrap">
+                                • Not Available Now
+                              </span>
+                            </button>
+                          )
+                        ) : (
+                          <div className="grid grid-cols-3 gap-2 w-full">
+                            {isExpertServiceAvailable(expert, 'chat') ? (
+                              <button 
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); openCallModal(expert, 'chat'); }}
+                                className="bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50 text-xs font-bold py-2 px-2 rounded-xl flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs"
+                              >
+                                <MessageSquare size={12} className="shrink-0" />
+                                <span>Chat</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                onClick={(e) => e.stopPropagation()}
+                                title="Chat - Not Available Now"
+                                className="bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-[10px] font-bold py-1.5 px-1 rounded-xl flex flex-col items-center justify-center leading-tight cursor-not-allowed opacity-75 select-none"
+                              >
+                                <span className="flex items-center gap-0.5 line-through"><MessageSquare size={9} /> Chat</span>
+                                <span className="text-[7.5px] font-semibold text-rose-500 dark:text-rose-400 whitespace-nowrap">Not Available Now</span>
+                              </button>
+                            )}
+
+                            {isExpertServiceAvailable(expert, 'audio') ? (
+                              <button 
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); openCallModal(expert, 'audio'); }}
+                                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 text-xs font-bold py-2 px-2 rounded-xl flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs"
+                              >
+                                <Phone size={12} className="shrink-0" />
+                                <span>Call</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                onClick={(e) => e.stopPropagation()}
+                                title="Audio Call - Not Available Now"
+                                className="bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-[10px] font-bold py-1.5 px-1 rounded-xl flex flex-col items-center justify-center leading-tight cursor-not-allowed opacity-75 select-none"
+                              >
+                                <span className="flex items-center gap-0.5 line-through"><Phone size={9} /> Call</span>
+                                <span className="text-[7.5px] font-semibold text-rose-500 dark:text-rose-400 whitespace-nowrap">Not Available Now</span>
+                              </button>
+                            )}
+
+                            {isExpertServiceAvailable(expert, 'video') ? (
+                              <button 
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); openCallModal(expert, 'video'); }}
+                                className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold py-2 px-2 rounded-xl flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs"
+                              >
+                                <Video size={12} className="shrink-0" />
+                                <span>Video</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                onClick={(e) => e.stopPropagation()}
+                                title="Video Call - Not Available Now"
+                                className="bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-[10px] font-bold py-1.5 px-1 rounded-xl flex flex-col items-center justify-center leading-tight cursor-not-allowed opacity-75 select-none"
+                              >
+                                <span className="flex items-center gap-0.5 line-through"><Video size={9} /> Video</span>
+                                <span className="text-[7.5px] font-semibold text-rose-500 dark:text-rose-400 whitespace-nowrap">Not Available Now</span>
+                              </button>
+                            )}
+                          </div>
+                        )
                       ) : (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openAppointmentModal(expert, 'call');
+                            openAppointmentModal(expert, consultationMode === 'video' ? 'video' : consultationMode === 'chat' ? 'chat' : 'call');
                           }}
-                          className="w-full flex items-center justify-center gap-1 py-2 px-1 rounded-md font-bold text-[9.5px] sm:text-[10px] md:text-[10.5px] bg-amber-500 hover:bg-amber-600 text-white transition-all cursor-pointer active:scale-95 touch-manipulation shadow-2xs whitespace-nowrap tracking-tight"
+                          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold text-xs bg-amber-500 hover:bg-amber-600 text-white transition-all cursor-pointer active:scale-95 touch-manipulation shadow-sm text-center overflow-hidden"
                           title="एक्सपर्ट अभी ऑफलाइन है। अपॉइंटमेंट बुक करें।"
                         >
-                          <Calendar size={11} className="shrink-0" />
-                          <span>Book Appointment / अपॉइंटमेंट बुक करें</span>
+                          <Calendar size={14} className="shrink-0" />
+                          <span className="leading-tight">
+                            Book Appointment
+                            <span className="block text-[9.5px] font-semibold opacity-95">अपॉइंटमेंट बुक करें</span>
+                          </span>
                         </button>
                       )}
                     </div>

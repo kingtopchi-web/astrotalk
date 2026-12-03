@@ -6,6 +6,7 @@ import UserLayout from '../components/UserLayout';
 import { useAuth } from '../context/AuthContext';
 import { fetchFreeChatConfig, getApiUrl } from '../utils/apiConfig';
 import FreeCallShareModal from '../components/FreeCallShareModal';
+import { isExpertServiceAvailable } from '../utils/serviceAvailability';
 
 function FreeServices() {
   const { user } = useAuth();
@@ -77,6 +78,10 @@ function FreeServices() {
     }
 
     const exp = experts.find(e => e._id === expertId);
+    if (!isExpertServiceAvailable(exp, 'audio')) {
+      alert('Audio call is currently not available for this expert.');
+      return;
+    }
     setPendingExpert(exp || { _id: expertId, name: 'Expert' });
     setShowShareModal(true);
   };
@@ -210,8 +215,9 @@ function FreeServices() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {experts.map(expert => {
+                const isAudioEnabled = isExpertServiceAvailable(expert, 'audio');
                 const isClaimedWithExpert = usedExpertIds.includes(expert._id);
-                const isAvailableToday = !isClaimedWithExpert && !hasUsedToday && isFreeChatEnabled;
+                const isAvailableToday = !isClaimedWithExpert && !hasUsedToday && isFreeChatEnabled && isAudioEnabled;
 
                 return (
                   <div
@@ -263,7 +269,9 @@ function FreeServices() {
                         disabled={startingCallId === expert._id || !isAvailableToday}
                         onClick={() => handleStartFreeCall(expert._id)}
                         title={
-                          isClaimedWithExpert
+                          !isAudioEnabled
+                            ? 'Audio Call - Not Available Now'
+                            : isClaimedWithExpert
                             ? 'You have already used your 1-time free audio call with this expert.'
                             : hasUsedToday
                             ? 'Daily limit reached. You can take 1 free audio call per day. Available tomorrow!'
@@ -277,7 +285,9 @@ function FreeServices() {
                       >
                         <Phone size={13} />
                         <span>
-                          {startingCallId === expert._id 
+                          {!isAudioEnabled
+                            ? 'Not Available Now'
+                            : startingCallId === expert._id 
                             ? 'Connecting Call...' 
                             : isClaimedWithExpert 
                             ? 'Call Used' 

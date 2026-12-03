@@ -58,6 +58,7 @@ import ExpertClients from './pages/expert/ExpertClients';
 import ExpertSettings from './pages/expert/ExpertSettings';
 import ExpertNotifications from './pages/expert/ExpertNotifications';
 import IncomingConsultationAlert from './components/IncomingConsultationAlert';
+import AccountModerationModal from './components/AccountModerationModal';
 import ErrorBoundary from './components/ErrorBoundary';
 import BottomNav from './components/BottomNav';
 
@@ -144,6 +145,7 @@ function App() {
                 <ScrollToTop />
                 <PlatformHeaderManager />
                 <IncomingConsultationAlert />
+                <AccountModerationModal />
                 <GlobalActiveCallOverlay />
                 <ErrorBoundary>
                   <Routes>
@@ -207,7 +209,6 @@ function App() {
           <Route element={<ProtectedRoute allowedRoles={['USER']} />}>
             <Route path="/dashboard" element={<UserDashboard />} />
             <Route path="/book/:id" element={<BookConsultation />} />
-            <Route path="/wallet" element={<WalletRecharge />} />
             <Route path="/bookings" element={<Bookings />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/profile/edit" element={<Profile autoEdit={true} />} />
@@ -218,6 +219,7 @@ function App() {
           </Route>
           
           <Route element={<ProtectedRoute allowedRoles={['USER', 'EXPERT']} />}>
+            <Route path="/wallet" element={<WalletRecharge />} />
             <Route path="/live/:id" element={<LiveSessionRoutePlaceholder />} />
             <Route path="/consultations/:id" element={<ConsultationRedirectWrapper />} />
             <Route path="/consultations" element={<Navigate to="/bookings" replace />} />

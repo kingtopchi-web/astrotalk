@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { 
   Bell, 
@@ -27,7 +28,9 @@ import {
   markNotificationAsRead, 
   markAllNotificationsAsRead, 
   deleteNotificationItem,
-  clearAllNotifications
+  clearAllNotifications,
+  resolveNotificationTarget,
+  navigateNotificationTarget
 } from '../utils/notificationService';
 import { createSocket } from '../utils/socket';
 import { soundService } from '../utils/soundService';
@@ -78,6 +81,10 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
         soundService.playNotificationSound();
         loadData();
       });
+      socket.on('admin_broadcast_announcement', () => {
+        soundService.playNotificationSound();
+        loadData();
+      });
     } catch (err) {
       console.warn('Socket connection warning:', err);
     }
@@ -87,6 +94,7 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
       clearInterval(interval);
       if (socket) {
         socket.off('new_notification');
+        socket.off('admin_broadcast_announcement');
         socket.disconnect();
       }
     };
@@ -110,67 +118,7 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
   }, [isOpen]);
 
   // Resolve appropriate route based on role and notification metadata
-  const resolveTargetLink = (notif) => {
-    if (!notif) return null;
-    let target = (notif.link || '').trim();
-
-    if (!target) {
-      // Auto-fallback link based on type if missing
-      switch (notif.type) {
-        case 'booking_confirmed':
-        case 'expert_ready':
-        case 'rate_consultation':
-          target = role === 'EXPERT' ? '/expert/consultations' : '/bookings';
-          break;
-        case 'chat_message':
-          target = role === 'EXPERT' ? '/expert/messages' : '/messages';
-          break;
-        case 'wallet_update':
-        case 'wallet_recharge':
-        case 'wallet_topup':
-          target = role === 'EXPERT' ? '/expert/earnings' : '/wallet';
-          break;
-        case 'consultation_request':
-        case 'incoming_call':
-          target = role === 'EXPERT' ? '/expert/consultations' : '/bookings';
-          break;
-        case 'earnings_update':
-        case 'payout_request':
-        case 'payout_processed':
-          target = role === 'EXPERT' ? '/expert/earnings' : '/wallet';
-          break;
-        case 'upcoming_session':
-          target = role === 'EXPERT' ? '/expert/schedule' : '/bookings';
-          break;
-        default:
-          target = '';
-      }
-    }
-
-    // Normalize /consultations/:id to /live/:id
-    if (target.startsWith('/consultations/')) {
-      const consultationId = target.replace('/consultations/', '').split('?')[0];
-      target = `/live/${consultationId}?type=video`;
-    }
-
-    // Role-based route normalization
-    if (role === 'EXPERT') {
-      if (target === '/bookings' || target === '/booking') target = '/expert/consultations';
-      if (target === '/wallet') target = '/expert/earnings';
-      if (target === '/messages') target = '/expert/messages';
-      if (target === '/profile') target = '/expert/profile';
-      if (target === '/settings') target = '/expert/settings';
-    } else {
-      if (target.startsWith('/expert/consultations')) target = '/bookings';
-      if (target.startsWith('/expert/earnings')) target = '/wallet';
-      if (target.startsWith('/expert/messages')) target = '/messages';
-      if (target.startsWith('/expert/profile')) target = '/profile';
-      if (target.startsWith('/expert/settings')) target = '/settings';
-      if (target.startsWith('/expert/schedule')) target = '/bookings';
-    }
-
-    return target;
-  };
+  const resolveTargetLink = (notif) => resolveNotificationTarget(notif, role);
 
   const handleMarkAsRead = async (id, e) => {
     if (e) e.stopPropagation();
@@ -214,11 +162,12 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
     }
 
     const target = resolveTargetLink(notif);
-    if (target) {
+    // Broadcast / system_alert notices always open in the detail modal so user/expert can read the full announcement first
+    if (target && notif.type !== 'system_alert') {
       setIsOpen(false);
-      navigate(target);
+      navigateNotificationTarget(target, navigate);
     } else {
-      // If it's a message/announcement with no specific route, open detail view
+      setIsOpen(false);
       setSelectedNotification(notif);
     }
   };
@@ -233,6 +182,7 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
       markNotificationAsRead(notif._id, role);
     }
 
+    setIsOpen(false);
     setSelectedNotification(notif);
   };
 
@@ -250,7 +200,7 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
     setIsOpen(false);
     setSelectedNotification(null);
     if (target) {
-      navigate(target);
+      navigateNotificationTarget(target, navigate);
     }
   };
 
@@ -442,7 +392,7 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
                       </p>
 
                       <div className="mt-2 flex items-center gap-3 text-[11px] flex-wrap">
-                        {targetLink ? (
+                        {targetLink && notif.type !== 'system_alert' ? (
                           <button
                             type="button"
                             onClick={(e) => handleDirectNavigate(notif, e)}
@@ -454,9 +404,9 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
                           <button
                             type="button"
                             onClick={(e) => handleOpenDetailModal(notif, e)}
-                            className="font-semibold text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                            className="font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer bg-primary/10 px-2 py-0.5 rounded-md hover:bg-primary hover:text-white transition-all"
                           >
-                            View announcement <ExternalLink size={11} />
+                            {notif.actionText || 'View Notice'} <ExternalLink size={11} />
                           </button>
                         )}
                         <span className="text-on-surface-variant/70">
@@ -517,9 +467,15 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
       {/* ========================================================= */}
       {/* NOTIFICATION DETAIL MODAL ("ANDER JANA") */}
       {/* ========================================================= */}
-      {selectedNotification && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-surface-card border border-border text-on-background rounded-3xl shadow-2xl max-w-md w-full overflow-hidden p-6 space-y-4 animate-in zoom-in-95 duration-150">
+      {selectedNotification && createPortal(
+        <div
+          onClick={() => setSelectedNotification(null)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-surface-card border border-border text-on-background rounded-3xl shadow-2xl max-w-md w-full overflow-hidden p-6 space-y-4 animate-in zoom-in-95 duration-150"
+          >
             
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3">
@@ -589,7 +545,8 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
             </div>
 
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>

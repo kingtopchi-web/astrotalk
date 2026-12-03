@@ -84,12 +84,36 @@ exports.getAllTransactions = async (req, res) => {
     let query = {};
     if (req.query.type) query.type = req.query.type;
 
-    const transactions = await WalletTransaction.find(query)
-      .populate('user', 'name email role')
+    const rawTransactions = await WalletTransaction.find(query)
       .populate('consultation')
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(limit);
+      .limit(limit)
+      .lean();
+
+    // WalletTransaction.user can reference either a User or an Expert account
+    const ownerIds = [...new Set(rawTransactions.map(t => t.user?.toString()).filter(Boolean))];
+    const [matchedUsers, matchedExperts] = ownerIds.length > 0
+      ? await Promise.all([
+          User.find({ _id: { $in: ownerIds } }).select('name email role').lean(),
+          Expert.find({ _id: { $in: ownerIds } }).select('name email').lean()
+        ])
+      : [[], []];
+
+    const userMap = new Map(matchedUsers.map(u => [u._id.toString(), u]));
+    const expertMap = new Map(matchedExperts.map(e => [e._id.toString(), { ...e, role: 'EXPERT' }]));
+
+    const transactions = rawTransactions.map((txn) => {
+      const ownerId = txn.user ? txn.user.toString() : null;
+      const foundUser = ownerId ? userMap.get(ownerId) : null;
+      const foundExpert = !foundUser && ownerId ? expertMap.get(ownerId) : null;
+
+      return {
+        ...txn,
+        user: foundUser || null,
+        expert: foundExpert || null
+      };
+    });
 
     const total = await WalletTransaction.countDocuments(query);
 
@@ -311,12 +335,241 @@ exports.updateUserStatus = async (req, res) => {
       return res.status(400).json({ message: 'Invalid status' });
     }
 
-    const user = await User.findByIdAndUpdate(req.params.id, { status }, { new: true }).select('-password');
+    const updatePayload = { status };
+    if (status === 'ACTIVE') {
+      updatePayload['suspensionDetails.isSuspended'] = false;
+      updatePayload['suspensionDetails.type'] = 'NONE';
+      updatePayload['suspensionDetails.suspendedUntil'] = null;
+    }
+
+    const user = await User.findByIdAndUpdate(req.params.id, updatePayload, { new: true }).select('-password');
     if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const io = req.app.get('io');
+    if (io) {
+      if (status === 'ACTIVE') {
+        io.to(`user_${user._id}`).emit('account_reinstated', { userId: user._id.toString(), status: 'ACTIVE' });
+      } else if (status === 'BLOCKED') {
+        io.to(`user_${user._id}`).emit('account_blocked', { targetId: user._id.toString(), role: 'USER', status: 'BLOCKED', message: 'Your account has been blocked by Administration.' });
+      } else if (status === 'SUSPENDED') {
+        io.to(`user_${user._id}`).emit('account_suspended', { targetId: user._id.toString(), role: 'USER', status: 'SUSPENDED', message: 'Your account has been suspended by Administration.' });
+      }
+    }
     
     res.json({ message: 'User status updated', user });
   } catch (error) {
     res.status(500).json({ message: 'Error updating user status', error: error.message });
+  }
+};
+
+/**
+ * POST /api/admin/users/:id/suspend
+ * Enforce temporary or indefinite suspension on a User account with notice & live kick
+ */
+exports.suspendUser = async (req, res) => {
+  try {
+    const {
+      type = 'TEMPORARY',
+      durationDays = 3,
+      customUntilDate,
+      suspendedUntil: explicitUntil,
+      reason,
+      noticeMessage
+    } = req.body;
+
+    if (!reason || !reason.trim()) {
+      return res.status(400).json({ message: 'Violation reason is required' });
+    }
+
+    if (!noticeMessage || !noticeMessage.trim()) {
+      return res.status(400).json({ message: 'A detailed notice message explaining the action is required' });
+    }
+
+    const user = await User.findById(req.params.id).select('-password');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    let suspendedUntil = null;
+    let durationText = 'Indefinite / Permanent';
+
+    if (type === 'TEMPORARY') {
+      const dateInput = explicitUntil || customUntilDate;
+      if (dateInput) {
+        suspendedUntil = new Date(dateInput);
+      } else {
+        const days = Math.max(1, Number(durationDays) || 3);
+        suspendedUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+      }
+      durationText = `Until ${suspendedUntil.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+    }
+
+    const adminId = (req.user && req.user._id) ? req.user._id : null;
+
+    user.status = 'SUSPENDED';
+    user.suspensionDetails = {
+      isSuspended: true,
+      type: type === 'PERMANENT' ? 'PERMANENT' : 'TEMPORARY',
+      reason: reason.trim(),
+      noticeMessage: noticeMessage.trim(),
+      suspendedAt: new Date(),
+      suspendedUntil,
+      suspendedBy: adminId
+    };
+
+    await user.save();
+
+    const io = req.app.get('io');
+
+    // Terminate any ongoing live consultations involving the suspended user
+    try {
+      const ongoingSessions = await Consultation.find({
+        status: 'ongoing',
+        user: user._id
+      });
+      for (const sess of ongoingSessions) {
+        sess.status = 'cancelled';
+        await sess.save();
+        if (io) {
+          io.to(`call_room_${sess._id}`).emit('VIDEO_SESSION_ENDED', { consultationId: sess._id });
+          io.to(`call_room_${sess._id}`).emit('session_ended', {
+            consultationId: sess._id,
+            reason: 'Session ended due to administrative suspension.'
+          });
+        }
+      }
+    } catch (sessErr) {
+      console.error('Error cancelling active consultations on user suspend:', sessErr.message);
+    }
+
+    // Dispatch In-App Notification
+    try {
+      const { sendNotification } = require('../utils/notificationDispatcher');
+      sendNotification({
+        recipient: user._id,
+        recipientRole: 'USER',
+        recipientModel: 'User',
+        title: '⚠️ Account Action: Suspension Notice',
+        message: `Your account has been suspended by Administrator. Reason: ${reason.trim()}. Notice: "${noticeMessage.trim()}". Duration: ${durationText}.`,
+        actionText: 'View Notice',
+        link: '',
+        type: 'account_suspended',
+        badge: 'Suspended'
+      }, io).catch(() => {});
+    } catch (notifErr) {
+      console.error('In-app notification error on user suspend:', notifErr.message);
+    }
+
+    // Dispatch Mobile Push Notification
+    try {
+      const pushService = require('../services/pushNotificationService');
+      pushService.sendPushToUser(user._id, {
+        title: '⚠️ Account Suspended by Admin',
+        body: `Aapka account suspend kiya gaya hai. Reason: ${reason.trim()}.`,
+        url: '/login',
+        tag: 'user-suspension'
+      }).catch(() => {});
+    } catch (pushErr) {
+      console.error('Push notification error on user suspend:', pushErr.message);
+    }
+
+    // Real-time Socket.IO Broadcast to immediately enforce logout & alert on user client
+    if (io) {
+      const payload = {
+        targetId: user._id.toString(),
+        userId: user._id.toString(),
+        role: 'USER',
+        status: 'SUSPENDED',
+        isSuspended: true,
+        type: user.suspensionDetails.type,
+        reason: reason.trim(),
+        noticeMessage: noticeMessage.trim(),
+        suspendedAt: user.suspensionDetails.suspendedAt,
+        suspendedUntil,
+        durationText,
+        message: `Your account has been suspended by Administrator: "${reason.trim()}". Notice: ${noticeMessage.trim()}`
+      };
+
+      io.to(`user_${user._id}`).emit('account_suspended', payload);
+      io.to(user._id.toString()).emit('account_suspended', payload);
+    }
+
+    res.json({
+      success: true,
+      message: `User account suspended successfully (${durationText}). Disciplinary notice delivered.`,
+      user
+    });
+  } catch (error) {
+    console.error('suspendUser error:', error);
+    res.status(500).json({ message: 'Error suspending user', error: error.message });
+  }
+};
+
+/**
+ * POST /api/admin/users/:id/reinstate
+ * Lift an active suspension and restore User to ACTIVE status
+ */
+exports.reinstateUser = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id).select('-password');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    user.status = 'ACTIVE';
+    user.suspensionDetails = {
+      isSuspended: false,
+      type: 'NONE',
+      reason: '',
+      noticeMessage: '',
+      suspendedUntil: null
+    };
+
+    await user.save();
+
+    const io = req.app.get('io');
+
+    try {
+      const { sendNotification } = require('../utils/notificationDispatcher');
+      sendNotification({
+        recipient: user._id,
+        recipientRole: 'USER',
+        recipientModel: 'User',
+        title: '✅ Account Suspension Lifted / अकाउंट पुनः सक्रिय',
+        message: 'Aapke account par lagaya gaya suspension administrator dwara hata diya gaya hai. Ab aap platform ki sabhi services use kar sakte hain.',
+        actionText: 'Go to Dashboard',
+        link: '/dashboard',
+        type: 'account_reinstated',
+        badge: 'Active'
+      }, io).catch(() => {});
+    } catch (e) {}
+
+    try {
+      const pushService = require('../services/pushNotificationService');
+      pushService.sendPushToUser(user._id, {
+        title: '✅ Account Suspension Lifted',
+        body: 'Aapka account fir se active ho gaya hai.',
+        url: '/dashboard',
+        tag: 'user-reinstated'
+      }).catch(() => {});
+    } catch (e) {}
+
+    if (io) {
+      const payload = {
+        userId: user._id.toString(),
+        role: 'USER',
+        status: 'ACTIVE',
+        isSuspended: false,
+        message: 'Your account suspension has been lifted by Administrator. You are now active.'
+      };
+      io.to(`user_${user._id}`).emit('account_reinstated', payload);
+      io.to(user._id.toString()).emit('account_reinstated', payload);
+    }
+
+    res.json({
+      success: true,
+      message: 'User suspension lifted. Account reinstated to ACTIVE status successfully.',
+      user
+    });
+  } catch (error) {
+    console.error('reinstateUser error:', error);
+    res.status(500).json({ message: 'Error reinstating user', error: error.message });
   }
 };
 
@@ -1260,6 +1513,7 @@ exports.updateAdminProfile = async (req, res) => {
 // --- Sidebar Stats (lightweight) ---
 exports.getSidebarStats = async (req, res) => {
   try {
+    const Report = require('../models/Report');
     const [
       pendingExperts,
       totalConsultations,
@@ -1268,7 +1522,8 @@ exports.getSidebarStats = async (req, res) => {
       totalExperts,
       pendingInquiries,
       flaggedReviews,
-      totalReviews
+      totalReviews,
+      pendingReports
     ] = await Promise.all([
       Expert.countDocuments({ verificationStatus: 'PENDING' }),
       Consultation.countDocuments(),
@@ -1277,7 +1532,8 @@ exports.getSidebarStats = async (req, res) => {
       Expert.countDocuments(),
       ContactInquiry.countDocuments({ status: 'PENDING' }),
       Review.countDocuments({ status: 'FLAGGED' }),
-      Review.countDocuments()
+      Review.countDocuments(),
+      Report.countDocuments({ status: { $in: ['PENDING', 'UNDER_REVIEW'] } })
     ]);
 
     res.json({
@@ -1288,7 +1544,8 @@ exports.getSidebarStats = async (req, res) => {
       totalExperts,
       pendingInquiries,
       flaggedReviews,
-      totalReviews
+      totalReviews,
+      pendingReports
     });
   } catch (error) {
     res.status(500).json({ message: 'Error fetching sidebar stats', error: error.message });

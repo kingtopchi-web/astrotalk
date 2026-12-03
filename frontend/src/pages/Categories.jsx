@@ -5,6 +5,7 @@ import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { Search, ArrowRight, Grid, ArrowLeft, Users } from 'lucide-react';
 import { safeNavigateBack } from '../utils/navigation';
+import { getApiUrl } from '../utils/apiConfig';
 
 function Categories() {
   const [categories, setCategories] = useState([]);
@@ -35,7 +36,7 @@ function Categories() {
   };
 
   useEffect(() => {
-    axios.get('https://experthub.nextgoodtechnologies.in/api/public/categories')
+    axios.get(getApiUrl('/public/categories'))
       .then(res => {
         setCategories(Array.isArray(res.data) ? res.data : []);
         setLoading(false);

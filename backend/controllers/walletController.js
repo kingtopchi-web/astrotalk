@@ -5,6 +5,7 @@ const Expert = require('../models/Expert');
 const crypto = require('crypto');
 const sendEmail = require('../utils/sendEmail');
 const paymentService = require('../services/RazorpayPaymentService');
+const { isConsultationModeEnabled, getServiceUnavailableMessage } = require('../utils/serviceAvailability');
 
 exports.getWallet = async (req, res) => {
   try {
@@ -401,6 +402,9 @@ exports.createCallOrder = async (req, res) => {
 
     const expert = await Expert.findById(expertId);
     if (!expert) return res.status(404).json({ message: 'Expert not found' });
+    if (!isConsultationModeEnabled(expert, type)) {
+      return res.status(400).json({ success: false, message: getServiceUnavailableMessage(type), code: 'SERVICE_UNAVAILABLE' });
+    }
 
     let rate = 0;
     if (type === 'video') rate = Math.max(20, expert.rates?.video || expert.pricePerMinute || 20);
@@ -483,6 +487,9 @@ exports.verifyCallPayment = async (req, res) => {
 
     const expert = await Expert.findById(expertId);
     if (!expert) return res.status(404).json({ message: 'Expert not found' });
+    if (!isConsultationModeEnabled(expert, type)) {
+      return res.status(400).json({ success: false, message: getServiceUnavailableMessage(type), code: 'SERVICE_UNAVAILABLE' });
+    }
 
     let rate = 0;
     if (type === 'video') rate = Math.max(20, expert.rates?.video || expert.pricePerMinute || 20);
@@ -590,6 +597,9 @@ exports.payCallWithWallet = async (req, res) => {
 
     const expert = await Expert.findById(expertId);
     if (!expert) return res.status(404).json({ success: false, message: 'Expert not found' });
+    if (!isConsultationModeEnabled(expert, type)) {
+      return res.status(400).json({ success: false, message: getServiceUnavailableMessage(type), code: 'SERVICE_UNAVAILABLE' });
+    }
 
     let rate = 0;
     if (type === 'video') rate = Math.max(20, expert.rates?.video || expert.pricePerMinute || 20);

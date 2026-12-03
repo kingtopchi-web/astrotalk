@@ -20,6 +20,7 @@ import AdminPlaceholder from './pages/AdminPlaceholder';
 import SupportTickets from './pages/SupportTickets';
 import ContactInquiries from './pages/ContactInquiries';
 import ReviewsModeration from './pages/ReviewsModeration';
+import ReportsModeration from './pages/ReportsModeration';
 import TransactionsList from './pages/TransactionsList';
 import Refunds from './pages/Refunds';
 import Revenue from './pages/Revenue';
@@ -70,6 +71,7 @@ function App() {
           <Route path="/messages" element={<SupportTickets />} />
           <Route path="/contact-inquiries" element={<ContactInquiries />} />
           <Route path="/reviews" element={<ReviewsModeration />} />
+          <Route path="/reports" element={<ReportsModeration />} />
           <Route path="/video-sessions" element={<AdminPlaceholder title="Video Sessions" description="Video session management coming soon." />} />
           <Route path="/notifications" element={<Notifications />} />
 

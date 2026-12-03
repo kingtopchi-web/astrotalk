@@ -389,6 +389,19 @@ export default function SupportTickets() {
                     <Trash2 size={13} />
                     <span>Delete to Recycle Bin</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTicket(null);
+                      setTicketMessages([]);
+                      setReplyText('');
+                    }}
+                    className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-200 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    title="Close Chat Box"
+                    aria-label="Close Chat Box"
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
               </div>
               

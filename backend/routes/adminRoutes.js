@@ -9,6 +9,8 @@ const {
   approveUserBankDetails,
   rejectUserBankDetails,
   updateUserStatus,
+  suspendUser,
+  reinstateUser,
   deleteUser,
   getExperts,
   getExpertById,
@@ -97,6 +99,8 @@ router.get('/users/:id', getUserById);
 router.patch('/users/:id/bank/approve', approveUserBankDetails);
 router.patch('/users/:id/bank/reject', rejectUserBankDetails);
 router.patch('/users/:id/status', updateUserStatus);
+router.post('/users/:id/suspend', suspendUser);
+router.post('/users/:id/reinstate', reinstateUser);
 router.delete('/users/:id', deleteUser);
 
 // Experts
@@ -197,5 +201,20 @@ const {
 
 router.get('/chat-cleanup/stats', getChatCleanupStats);
 router.post('/chat-cleanup/purge', purgeExpiredChats);
+
+// Reports & Complaints Moderation (User & Expert Reporting)
+const {
+  getAllReportsAdmin,
+  updateReportStatusAdmin,
+  deleteReportAdmin,
+  getAllReportReasonsAdmin,
+  updateReportReasonsAdmin
+} = require('../controllers/reportController');
+
+router.get('/reports', getAllReportsAdmin);
+router.get('/reports/reasons', getAllReportReasonsAdmin);
+router.put('/reports/reasons', updateReportReasonsAdmin);
+router.patch('/reports/:id', updateReportStatusAdmin);
+router.delete('/reports/:id', deleteReportAdmin);
 
 module.exports = router;

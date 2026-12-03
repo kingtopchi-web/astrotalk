@@ -85,28 +85,72 @@ function Revenue() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-6">
-          <h2 className="text-lg font-bold text-slate-900 mb-4">Monthly Platform Fee</h2>
-          <div className="h-64 flex items-end gap-2 pt-10">
-            {stats.monthly && stats.monthly.length > 0 ? stats.monthly.map((m, idx) => {
-              // rough scaling for simple bar chart
-              const maxFee = Math.max(...stats.monthly.map(x => x.platformFee)) || 1;
-              const heightPct = (m.platformFee / maxFee) * 100;
-              const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-              return (
-                <div key={idx} className="flex-1 flex flex-col items-center gap-2 group">
-                  <div className="w-full bg-blue-100 rounded-t-sm relative flex items-end justify-center group-hover:bg-blue-200 transition-colors" style={{ height: `${heightPct}%`, minHeight: '10%' }}>
-                    <span className="absolute -top-7 text-xs font-semibold text-slate-600 opacity-0 group-hover:opacity-100 transition-opacity">
-                      ₹{Number(m.platformFee).toFixed(2)}
-                    </span>
-                  </div>
-                  <span className="text-xs text-slate-500">{monthNames[m._id - 1]}</span>
-                </div>
-              );
-            }) : (
-              <div className="w-full text-center text-slate-500">No data available</div>
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Monthly Platform Fee</h2>
+              <p className="text-xs text-slate-500">Month-by-month platform commission summary</p>
+            </div>
+            {stats.monthly && stats.monthly.length > 0 && (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-xs font-bold w-fit">
+                <span className="w-2 h-2 rounded-full bg-indigo-600"></span>
+                <span>{stats.monthly.length} Active {stats.monthly.length === 1 ? 'Month' : 'Months'}</span>
+              </div>
             )}
           </div>
+
+          {stats.monthly && stats.monthly.length > 0 ? (() => {
+            const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            const maxFee = Math.max(...stats.monthly.map(x => Number(x.platformFee) || 0), 1);
+            const barPalettes = [
+              'from-indigo-600 to-violet-500 shadow-indigo-500/20',
+              'from-emerald-600 to-teal-400 shadow-emerald-500/20',
+              'from-amber-500 to-orange-500 shadow-amber-500/20',
+              'from-cyan-600 to-sky-400 shadow-cyan-500/20',
+            ];
+
+            return (
+              <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 px-4 pt-6 pb-3">
+                <div className="h-36 flex items-end justify-around gap-3 sm:gap-6">
+                  {stats.monthly.map((m, idx) => {
+                    const fee = Number(m.platformFee) || 0;
+                    const rev = Number(m.totalRevenue) || 0;
+                    const heightPct = fee > 0 ? Math.max(14, Math.round((fee / maxFee) * 100)) : 8;
+                    const palette = barPalettes[idx % barPalettes.length];
+
+                    return (
+                      <div key={idx} className="flex-1 max-w-[96px] h-full flex flex-col items-center justify-end gap-1.5 group">
+                        <span className="text-[11px] font-extrabold text-slate-800 whitespace-nowrap bg-white px-2 py-0.5 rounded-md border border-slate-200 shadow-2xs">
+                          ₹{fee.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                        </span>
+
+                        <div className="w-full flex-1 flex items-end justify-center">
+                          <div
+                            title={`${monthNames[(m._id || 1) - 1]} • Fee: ₹${fee.toFixed(2)} | Gross: ₹${rev.toFixed(2)}`}
+                            className={`w-full max-w-[52px] rounded-t-xl bg-gradient-to-t ${palette} shadow-md transition-all duration-300 group-hover:brightness-110 group-hover:scale-[1.03] relative`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        </div>
+
+                        <div className="text-center leading-tight pt-1 border-t border-slate-200/80 w-full">
+                          <span className="text-xs font-bold text-slate-700 block">
+                            {monthNames[(m._id || 1) - 1] || `M${m._id}`}
+                          </span>
+                          <span className="text-[10px] font-medium text-slate-400 block">
+                            Gross ₹{rev.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })() : (
+            <div className="py-8 text-center text-xs font-medium text-slate-500 bg-slate-50 rounded-xl border border-slate-200/70">
+              No monthly revenue data available yet
+            </div>
+          )}
         </div>
 
         {/* Revenue Details Table */}

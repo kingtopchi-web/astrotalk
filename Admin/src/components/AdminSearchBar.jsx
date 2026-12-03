@@ -23,6 +23,7 @@ const ADMIN_PAGES = [
   { title: 'Transactions', path: '/transactions', icon: CreditCard, category: 'Finance', desc: 'Wallet credits, debits & session payouts' },
   { title: 'Refund Requests', path: '/refunds', icon: RefreshCw, category: 'Finance', desc: 'Process customer refund claims' },
   { title: 'Support Tickets', path: '/support-tickets', icon: LifeBuoy, category: 'Support', desc: 'Help desk & client dispute resolution' },
+  { title: 'User & Expert Reports', path: '/reports', icon: AlertTriangle, category: 'Support', desc: 'Review safety complaints & moderate accounts' },
   { title: 'Revenue Analytics', path: '/revenue', icon: DollarSign, category: 'Finance', desc: 'Platform fees, commission & breakdown' },
   { title: 'Performance Analytics', path: '/analytics', icon: BarChart2, category: 'Overview', desc: 'Growth, conversion & retention stats' },
   { title: 'Platform Settings', path: '/settings', icon: Sliders, category: 'System', desc: 'Commission rates, razorpay & app config' },

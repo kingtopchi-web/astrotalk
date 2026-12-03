@@ -272,8 +272,11 @@ function Login() {
                   className="mt-1 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0"
                   required
                 />
-                <label htmlFor="login-terms" className="text-xs text-slate-600 select-none cursor-pointer leading-tight">
-                  मैं प्लेटफार्म के <Link to="/terms-of-service" target="_blank" className="text-primary font-semibold hover:underline">नियम एवं शर्तों (Rules & Regulations)</Link> तथा <Link to="/privacy-policy" target="_blank" className="text-primary font-semibold hover:underline">प्राइवेसी पॉलिसी</Link> से सहमत हूँ और अपनी सहमति व शर्तों पर लॉगिन कर रहा/रही हूँ।
+                <label htmlFor="login-terms" className="text-xs text-slate-600 select-none cursor-pointer leading-relaxed">
+                  I agree to the platform&apos;s <Link to="/terms-of-service" target="_blank" className="text-primary font-semibold hover:underline">Rules &amp; Regulations</Link> and <Link to="/privacy-policy" target="_blank" className="text-primary font-semibold hover:underline">Privacy Policy</Link>, and I am logging in with my consent.
+                  <span className="block mt-1 text-slate-500">
+                    मैं प्लेटफार्म के <Link to="/terms-of-service" target="_blank" className="text-primary font-semibold hover:underline">नियम एवं शर्तों</Link> तथा <Link to="/privacy-policy" target="_blank" className="text-primary font-semibold hover:underline">प्राइवेसी पॉलिसी</Link> से सहमत हूँ और अपनी सहमति व शर्तों पर लॉगिन कर रहा/रही हूँ।
+                  </span>
                 </label>
               </div>
 

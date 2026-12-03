@@ -87,6 +87,41 @@ const settingSchema = new mongoose.Schema({
   
   // Geolocation & Proximity Settings (Dynamic Admin Control)
   minimumExpertDistanceKm: { type: Number, default: 0 }, // Admin sets minimum required distance between user & expert in KM (0 = disabled)
+
+  // Dynamic User & Expert Report Reasons (Admin Configurable)
+  reportReasons: {
+    type: [
+      {
+        label: { type: String, required: true },
+        category: {
+          type: String,
+          enum: ['HARASSMENT', 'FRAUD_OR_SCAM', 'INAPPROPRIATE_BEHAVIOR', 'NO_SHOW', 'POOR_QUALITY', 'PAYMENT_DISPUTE', 'SPAM', 'OTHER'],
+          default: 'OTHER'
+        },
+        severity: {
+          type: String,
+          enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'],
+          default: 'MEDIUM'
+        },
+        forRole: {
+          type: String,
+          enum: ['ALL', 'USER', 'EXPERT'],
+          default: 'ALL'
+        },
+        isActive: { type: Boolean, default: true }
+      }
+    ],
+    default: [
+      { label: 'Abusive or Harassing Behavior / अभद्र व्यवहार', category: 'HARASSMENT', severity: 'HIGH', forRole: 'ALL', isActive: true },
+      { label: 'Fraud, Scam or Asking Money Outside Platform / धोखाधड़ी या बाहर पैसे मांगना', category: 'FRAUD_OR_SCAM', severity: 'CRITICAL', forRole: 'ALL', isActive: true },
+      { label: 'Inappropriate Conduct During Call or Chat / कॉल या चैट में गलत आचरण', category: 'INAPPROPRIATE_BEHAVIOR', severity: 'HIGH', forRole: 'ALL', isActive: true },
+      { label: 'No-Show / Did Not Join Session / समय पर सेशन में नहीं आए', category: 'NO_SHOW', severity: 'MEDIUM', forRole: 'USER', isActive: true },
+      { label: 'Fake Credentials or Misleading Advice / गलत योग्यता या भ्रामक सलाह', category: 'POOR_QUALITY', severity: 'HIGH', forRole: 'USER', isActive: true },
+      { label: 'Spam, Prank Call or Unwanted Messages / स्पैम या अनावश्यक मैसेज', category: 'SPAM', severity: 'LOW', forRole: 'EXPERT', isActive: true },
+      { label: 'Billing / Payment / Refund Issue / पेमेंट या बिलिंग समस्या', category: 'PAYMENT_DISPUTE', severity: 'MEDIUM', forRole: 'ALL', isActive: true },
+      { label: 'Other Issue / अन्य समस्या', category: 'OTHER', severity: 'LOW', forRole: 'ALL', isActive: true }
+    ]
+  },
   
   // Security
   sessionTimeoutMinutes: { type: Number, default: 60 },

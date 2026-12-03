@@ -42,21 +42,19 @@ const protect = async (req, res, next) => {
         return res.status(401).json({ message: 'Not authorized, account not found' });
       }
 
-      // Auto-lift expired temporary suspension for Expert
-      if (userType === 'EXPERT' || user.role === 'EXPERT') {
-        if (
-          user.status === 'SUSPENDED' &&
-          user.suspensionDetails?.type === 'TEMPORARY' &&
-          user.suspensionDetails?.suspendedUntil &&
-          new Date(user.suspensionDetails.suspendedUntil) <= new Date()
-        ) {
-          user.status = 'ACTIVE';
-          if (user.suspensionDetails) {
-            user.suspensionDetails.isSuspended = false;
-            user.suspensionDetails.type = 'NONE';
-          }
-          await user.save();
+      // Auto-lift expired temporary suspension for User or Expert
+      if (
+        user.status === 'SUSPENDED' &&
+        user.suspensionDetails?.type === 'TEMPORARY' &&
+        user.suspensionDetails?.suspendedUntil &&
+        new Date(user.suspensionDetails.suspendedUntil) <= new Date()
+      ) {
+        user.status = 'ACTIVE';
+        if (user.suspensionDetails) {
+          user.suspensionDetails.isSuspended = false;
+          user.suspensionDetails.type = 'NONE';
         }
+        await user.save();
       }
 
       // Enforce account status check:

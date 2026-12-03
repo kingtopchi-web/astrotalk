@@ -15,9 +15,9 @@ export const createSocket = () => {
     // Transport: try websocket first, fall back to polling
     transports: ['websocket', 'polling'],
 
-    // Reconnection settings (critical for Render.com free tier cold starts)
+    // Reconnection settings: keep retrying so backgrounded mobile tabs reconnect seamlessly on return
     reconnection: true,
-    reconnectionAttempts: 10,       // Try 10 times before giving up
+    reconnectionAttempts: Infinity,
     reconnectionDelay: 2000,        // Wait 2s between attempts
     reconnectionDelayMax: 10000,    // Max wait 10s between attempts
     randomizationFactor: 0.5,

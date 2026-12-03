@@ -98,8 +98,30 @@ const loginUser = async (req, res) => {
     }
 
     if (user && (await user.matchPassword(password))) {
-      // Check if user account was deactivated/suspended
+      // Auto-lift expired admin temporary suspension
+      if (
+        user.status === 'SUSPENDED' &&
+        user.suspensionDetails?.isSuspended &&
+        user.suspensionDetails?.type === 'TEMPORARY' &&
+        user.suspensionDetails?.suspendedUntil &&
+        new Date(user.suspensionDetails.suspendedUntil) <= new Date()
+      ) {
+        user.status = 'ACTIVE';
+        user.suspensionDetails.isSuspended = false;
+        user.suspensionDetails.type = 'NONE';
+        await user.save();
+      }
+
+      // Check if user account was suspended by Admin vs self-deactivated
       if (user.status === 'SUSPENDED') {
+        if (user.suspensionDetails?.isSuspended) {
+          return res.status(403).json({
+            message: `Your account is suspended by Administration. Reason: ${user.suspensionDetails.reason || 'Policy violation'}.`,
+            isDeactivated: false,
+            status: 'SUSPENDED',
+            suspensionDetails: user.suspensionDetails
+          });
+        }
         if (reactivate) {
           user.status = 'ACTIVE';
           await user.save();
@@ -156,6 +178,14 @@ const reactivateUser = async (req, res) => {
           message: 'Your account has been blocked by administration. Please contact support.',
           isDeactivated: false,
           status: 'BLOCKED'
+        });
+      }
+      if (user.status === 'SUSPENDED' && user.suspensionDetails?.isSuspended) {
+        return res.status(403).json({
+          message: `Your account is suspended by administration until ${user.suspensionDetails.suspendedUntil ? new Date(user.suspensionDetails.suspendedUntil).toLocaleDateString() : 'further notice'}.`,
+          isDeactivated: false,
+          status: 'SUSPENDED',
+          suspensionDetails: user.suspensionDetails
         });
       }
 
@@ -565,17 +595,37 @@ const verifyOtpLogin = async (req, res) => {
     }
 
     if (user.status === 'SUSPENDED') {
-      const { reactivate } = req.body;
-      if (!reactivate) {
-        // Do not delete OTP yet; allow user to confirm reactivation with the checkbox
-        return res.status(403).json({ 
-          message: 'Your account is currently deactivated. Please check "Activate Account" to reactivate.',
-          isDeactivated: true,
-          status: 'SUSPENDED'
+      if (
+        user.suspensionDetails?.isSuspended &&
+        user.suspensionDetails?.type === 'TEMPORARY' &&
+        user.suspensionDetails?.suspendedUntil &&
+        new Date(user.suspensionDetails.suspendedUntil) <= new Date()
+      ) {
+        user.status = 'ACTIVE';
+        user.suspensionDetails.isSuspended = false;
+        user.suspensionDetails.type = 'NONE';
+        await user.save();
+      } else if (user.suspensionDetails?.isSuspended) {
+        await Otp.deleteMany({ email: normalizedEmail, purpose: 'LOGIN' });
+        return res.status(403).json({
+          message: `Your account is suspended by Administration. Reason: ${user.suspensionDetails.reason || 'Policy violation'}.`,
+          isDeactivated: false,
+          status: 'SUSPENDED',
+          suspensionDetails: user.suspensionDetails
         });
+      } else {
+        const { reactivate } = req.body;
+        if (!reactivate) {
+          // Do not delete OTP yet; allow user to confirm reactivation with the checkbox
+          return res.status(403).json({ 
+            message: 'Your account is currently deactivated. Please check "Activate Account" to reactivate.',
+            isDeactivated: true,
+            status: 'SUSPENDED'
+          });
+        }
+        user.status = 'ACTIVE';
+        await user.save();
       }
-      user.status = 'ACTIVE';
-      await user.save();
     }
 
     // Delete verified OTP once login or reactivation is confirmed
@@ -766,7 +816,24 @@ const verifyGoogleToken = async (req, res) => {
         return res.status(403).json({ message: 'Your account has been blocked. Please contact support.' });
       }
       if (user.status === 'SUSPENDED') {
-        user.status = 'ACTIVE';
+        if (
+          user.suspensionDetails?.isSuspended &&
+          user.suspensionDetails?.type === 'TEMPORARY' &&
+          user.suspensionDetails?.suspendedUntil &&
+          new Date(user.suspensionDetails.suspendedUntil) <= new Date()
+        ) {
+          user.status = 'ACTIVE';
+          user.suspensionDetails.isSuspended = false;
+          user.suspensionDetails.type = 'NONE';
+        } else if (user.suspensionDetails?.isSuspended) {
+          return res.status(403).json({
+            message: `Your account is suspended by Administration. Reason: ${user.suspensionDetails.reason || 'Policy violation'}.`,
+            status: 'SUSPENDED',
+            suspensionDetails: user.suspensionDetails
+          });
+        } else {
+          user.status = 'ACTIVE';
+        }
       }
       if (!user.profileImage && avatar) {
         user.profileImage = avatar;

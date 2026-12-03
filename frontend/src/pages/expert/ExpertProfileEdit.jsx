@@ -26,11 +26,55 @@ import {
   Layers,
   ShieldCheck,
   Percent,
-  TrendingUp
+  TrendingUp,
+  Globe
 } from 'lucide-react';
 import { getApiUrl } from '../../utils/apiConfig';
 import { compressAvatarImage } from '../../utils/imageCompressor';
 import { usePlatformSettings } from '../../context/PlatformSettingsContext';
+
+const PRESET_LANGUAGES = [
+  'English',
+  'Hindi',
+  'Bengali',
+  'Marathi',
+  'Telugu',
+  'Tamil',
+  'Gujarati',
+  'Kannada',
+  'Malayalam',
+  'Punjabi',
+  'Urdu',
+  'Odia'
+];
+
+const getTimezoneShortLabel = () => {
+  try {
+    const tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (tzName === 'Asia/Kolkata' || tzName === 'Asia/Calcutta') return 'IST';
+    const parts = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date());
+    return parts.find((p) => p.type === 'timeZoneName')?.value || tzName || 'IST';
+  } catch (e) {
+    return 'IST';
+  }
+};
+
+const getDefaultBaseTimezone = (city = '', state = '', country = 'India') => {
+  const tzShort = getTimezoneShortLabel();
+  if (city) {
+    return `${city}${state ? `, ${state}` : ''}, ${country || 'India'} (${tzShort})`;
+  }
+  try {
+    const iana = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    const cityGuess = iana.split('/').pop()?.replace(/_/g, ' ');
+    if (cityGuess === 'Kolkata' || cityGuess === 'Calcutta') {
+      return `India (${tzShort})`;
+    }
+    return cityGuess ? `${cityGuess} (${tzShort})` : `India (${tzShort})`;
+  } catch (e) {
+    return `India (${tzShort})`;
+  }
+};
 
 function ExpertProfileEdit() {
   const { platformCommissionRate = 20 } = usePlatformSettings();
@@ -51,12 +95,13 @@ function ExpertProfileEdit() {
     name: '',
     email: '',
     mobile: '',
-    timezone: 'Bengaluru, India (IST)',
+    timezone: getDefaultBaseTimezone(),
     specialty: '',
     qualification: '',
     specialization: '',
     experience: '',
     bio: '',
+    languages: ['English', 'Hindi'],
     categoryId: '',
     subCategoryId: '',
     profileImage: '',
@@ -68,10 +113,11 @@ function ExpertProfileEdit() {
     state: ''
   });
 
-  // Quick tags state
+  // Quick tags & custom language state
   const [tags, setTags] = useState(['PitchDecks', 'CapTables', 'SeedRounds']);
   const [newTagInput, setNewTagInput] = useState('');
   const [showAddTag, setShowAddTag] = useState(false);
+  const [customLanguageInput, setCustomLanguageInput] = useState('');
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState('');
 
@@ -79,15 +125,40 @@ function ExpertProfileEdit() {
     if (typeof window !== 'undefined' && navigator.geolocation) {
       setDetectingLocation(true);
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setDetectingLocation(false);
+        async (pos) => {
           if (pos && pos.coords) {
-            setForm(prev => ({
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            let detectedCity = '';
+            let detectedState = '';
+            let detectedCountry = '';
+
+            try {
+              const geoRes = await fetch(
+                `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`
+              );
+              if (geoRes.ok) {
+                const geoData = await geoRes.json();
+                const addr = geoData?.address || {};
+                detectedCity = addr.city || addr.town || addr.village || addr.state_district || '';
+                detectedState = addr.state || '';
+                detectedCountry = addr.country || 'India';
+              }
+            } catch (e) {
+              // Ignore reverse geocode failure; fallback to device timezone
+            }
+
+            const baseLabel = getDefaultBaseTimezone(detectedCity, detectedState, detectedCountry || 'India');
+            setForm((prev) => ({
               ...prev,
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude
+              latitude: lat,
+              longitude: lng,
+              ...(detectedCity ? { city: detectedCity } : {}),
+              ...(detectedState ? { state: detectedState } : {}),
+              timezone: baseLabel
             }));
           }
+          setDetectingLocation(false);
         },
         () => setDetectingLocation(false),
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
@@ -112,12 +183,13 @@ function ExpertProfileEdit() {
           name: p.name || '',
           email: p.email || '',
           mobile: p.mobile || '',
-          timezone: p.timezone || 'Bengaluru, India (IST)',
+          timezone: p.timezone || getDefaultBaseTimezone(p.location?.city || p.city, p.location?.state || p.state, p.country || 'India'),
           specialty: p.specialty || '',
           qualification: p.qualification || '',
           specialization: p.specialization || '',
           experience: p.experience || '',
           bio: p.bio || '',
+          languages: Array.isArray(p.languages) && p.languages.length > 0 ? p.languages : ['English', 'Hindi'],
           categoryId: p.categoryId?._id || p.categoryId || '',
           subCategoryId: p.subCategoryId?._id || p.subCategoryId || '',
           profileImage: p.profileImage || '',
@@ -222,6 +294,30 @@ function ExpertProfileEdit() {
     setTags(tags.filter(t => t !== tagToRemove));
   };
 
+  const handleToggleLanguage = (lang) => {
+    setForm((prev) => {
+      const current = Array.isArray(prev.languages) ? prev.languages : [];
+      const exists = current.some((l) => l.toLowerCase() === lang.toLowerCase());
+      const nextLanguages = exists
+        ? current.filter((l) => l.toLowerCase() !== lang.toLowerCase())
+        : [...current, lang];
+      return { ...prev, languages: nextLanguages };
+    });
+  };
+
+  const handleAddCustomLanguage = (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const cleaned = customLanguageInput.trim();
+    if (!cleaned) return;
+    setForm((prev) => {
+      const current = Array.isArray(prev.languages) ? prev.languages : [];
+      const exists = current.some((l) => l.toLowerCase() === cleaned.toLowerCase());
+      if (exists) return prev;
+      return { ...prev, languages: [...current, cleaned] };
+    });
+    setCustomLanguageInput('');
+  };
+
   // Calculate dynamic Profile Quality percentage
   const profileQuality = useMemo(() => {
     let score = 0;
@@ -287,6 +383,16 @@ function ExpertProfileEdit() {
       return;
     }
 
+    const cleanLanguages = (Array.isArray(form.languages) ? form.languages : [])
+      .map((l) => String(l || '').trim())
+      .filter(Boolean);
+
+    if (cleanLanguages.length === 0) {
+      setError('Please select or add at least one language you speak.');
+      setSaving(false);
+      return;
+    }
+
     try {
       const payload = {
         name: form.name,
@@ -296,6 +402,8 @@ function ExpertProfileEdit() {
         specialization: form.specialization || tags.join(', '),
         experience: form.experience,
         bio: form.bio,
+        languages: cleanLanguages,
+        timezone: (form.timezone || '').trim(),
         profileImage: form.profileImage,
         rates: {
           chat: chatRate,
@@ -798,16 +906,26 @@ function ExpertProfileEdit() {
 
                   {/* Primary Base / Timezone */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                      Primary Base / Timezone
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Primary Base / Timezone
+                      </label>
+                      <button
+                        type="button"
+                        onClick={detectMyLocation}
+                        disabled={detectingLocation}
+                        className="text-[11px] font-bold text-amber-600 hover:text-amber-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {detectingLocation ? 'Detecting GPS...' : 'Auto-Detect GPS'}
+                      </button>
+                    </div>
                     <div className="relative">
                       <MapPin size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-400" />
                       <input
                         type="text"
                         value={form.timezone}
                         onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-                        placeholder="Bengaluru, India (IST)"
+                        placeholder="Click Auto-Detect GPS or enter your base/timezone"
                         className="w-full pl-9 pr-4 py-2.5 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 text-slate-800 dark:text-slate-100"
                       />
                     </div>
@@ -1111,6 +1229,69 @@ function ExpertProfileEdit() {
                     placeholder="e.g. Fundraising, Financial Modeling & Pitch Decks"
                     className="w-full px-4 py-2.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 text-slate-800"
                   />
+                </div>
+
+                {/* Languages Spoken */}
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                      <Globe size={14} className="text-amber-600" />
+                      <span>Languages Spoken *</span>
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      {(form.languages || []).length} selected
+                    </span>
+                  </div>
+
+                  {/* Quick-select Preset + Custom Language Pills */}
+                  <div className="flex flex-wrap gap-2">
+                    {Array.from(new Set([...PRESET_LANGUAGES, ...(form.languages || [])])).map((lang) => {
+                      const isSelected = (form.languages || []).some(
+                        (l) => l.toLowerCase() === lang.toLowerCase()
+                      );
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => handleToggleLanguage(lang)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
+                            isSelected
+                              ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:bg-amber-50/50'
+                          }`}
+                        >
+                          {isSelected && <Check size={12} strokeWidth={3} />}
+                          <span>{lang}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Add Custom Language Input */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={customLanguageInput}
+                      onChange={(e) => setCustomLanguageInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomLanguage(e);
+                        }
+                      }}
+                      placeholder="Add another language (e.g. Bhojpuri, Assamese)..."
+                      className="flex-1 px-3.5 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 text-slate-800 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomLanguage}
+                      disabled={!customLanguageInput.trim()}
+                      className="px-3.5 py-2 bg-slate-900 dark:bg-amber-600 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-bold rounded-md flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus size={14} />
+                      <span>Add</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Professional Bio / About You */}

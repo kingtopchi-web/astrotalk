@@ -164,10 +164,12 @@ exports.expertJoinSession = async (req, res) => {
       io.to(`user_${session.userId}`).emit('VIDEO_EXPERT_JOINED', { consultationId, sessionId: session._id });
       io.to(`call_room_${consultationId}`).emit('VIDEO_EXPERT_JOINED', { consultationId });
 
+      const consultationDoc = await Consultation.findById(consultationId).select('clientModel');
+      const isExpertClient = consultationDoc?.clientModel === 'Expert';
       sendNotification({
         recipient: session.userId,
-        recipientRole: 'USER',
-        recipientModel: 'User',
+        recipientRole: isExpertClient ? 'EXPERT' : 'USER',
+        recipientModel: isExpertClient ? 'Expert' : 'User',
         title: 'Expert Ready to Connect',
         message: 'Your video consultation is ready to start.',
         type: 'expert_ready',
@@ -259,11 +261,10 @@ exports.getSessionStatus = async (req, res) => {
 exports.sessionHeartbeat = async (req, res) => {
   try {
     const { consultationId } = req.params;
-    const isExpert = req.user.role === 'EXPERT';
-    
     const session = await VideoSession.findOne({ consultationId });
     if (session) {
-      if (isExpert) session.expertLastHeartbeat = new Date();
+      const isSessionExpert = session.expertId && req.user?._id && session.expertId.toString() === req.user._id.toString();
+      if (isSessionExpert) session.expertLastHeartbeat = new Date();
       else session.userLastHeartbeat = new Date();
       await session.save();
     }

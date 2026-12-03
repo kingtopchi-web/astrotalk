@@ -17,6 +17,7 @@ const expertSchema = new mongoose.Schema({
   bio: { type: String },
   languages: { type: [String], default: ['English', 'Hindi'] },
   country: { type: String, default: 'India' },
+  timezone: { type: String, default: '' },
   latitude: { type: Number, default: null },
   longitude: { type: Number, default: null },
   distanceKm: { type: Number },
@@ -35,6 +36,12 @@ const expertSchema = new mongoose.Schema({
     chat: { type: Number, default: 5, min: [5, 'Chat rate must be at least ₹5 per minute'] },
     audio: { type: Number, default: 10, min: [10, 'Audio call rate must be at least ₹10 per minute'] },
     video: { type: Number, default: 20, min: [20, 'Video call rate must be at least ₹20 per minute'] },
+  },
+
+  consultationServices: {
+    chat: { type: Boolean, default: true },
+    audio: { type: Boolean, default: true },
+    video: { type: Boolean, default: true }
   },
   
   pricePerMinute: { type: Number, default: 5, min: [5, 'Price per minute must be at least ₹5'] }, // Legacy for compatibility

@@ -89,8 +89,9 @@ exports.getTicketDetails = async (req, res) => {
       return res.status(404).json({ message: 'Ticket not found' });
     }
 
-    // Ensure the user owns this ticket
-    if (ticket.user.toString() !== req.user._id.toString() && req.user.role !== 'ADMIN') {
+    // Ensure the user owns this ticket or is an Administrator (ADMIN / SUPER_ADMIN)
+    const isAdmin = req.userType === 'ADMIN' || ['ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
+    if (ticket.user.toString() !== req.user._id.toString() && !isAdmin) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
@@ -112,13 +113,14 @@ exports.addReply = async (req, res) => {
       return res.status(404).json({ message: 'Ticket not found' });
     }
 
-    if (ticket.user.toString() !== req.user._id.toString() && req.user.role !== 'ADMIN') {
+    const isAdmin = req.userType === 'ADMIN' || ['ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
+    if (ticket.user.toString() !== req.user._id.toString() && !isAdmin) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
     let senderModel = 'User';
-    if (req.user.role === 'ADMIN') senderModel = 'Admin';
-    if (req.user.role === 'EXPERT') senderModel = 'Expert';
+    if (isAdmin) senderModel = 'Admin';
+    else if (req.user.role === 'EXPERT') senderModel = 'Expert';
 
     const reply = new SupportMessage({
       ticket: ticket._id,
@@ -197,8 +199,8 @@ exports.deleteTicket = async (req, res) => {
       return res.status(404).json({ message: 'Ticket not found' });
     }
 
-    // Must be Admin or the ticket creator
-    const isAdmin = req.user.role === 'ADMIN';
+    // Must be Admin (ADMIN / SUPER_ADMIN) or the ticket creator
+    const isAdmin = req.userType === 'ADMIN' || ['ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
     const isOwner = ticket.user.toString() === req.user._id.toString();
     if (!isAdmin && !isOwner) {
       return res.status(403).json({ message: 'Not authorized to delete this ticket' });

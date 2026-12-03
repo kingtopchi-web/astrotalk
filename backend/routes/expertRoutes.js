@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const Expert = require('../models/Expert');
 const { getAdminMinimumDistanceKm, filterExpertsByMinimumDistance, extractCoordinates } = require('../utils/distanceHelper');
 
-const PUBLIC_EXPERT_FIELDS = 'name specialty qualification specialization experience bio languages country latitude longitude location rates pricePerMinute rating reviewsCount profileImage categoryId subCategoryId onlineStatus status verificationStatus availability';
+const PUBLIC_EXPERT_FIELDS = 'name specialty qualification specialization experience bio languages country latitude longitude location rates consultationServices pricePerMinute rating reviewsCount profileImage categoryId subCategoryId onlineStatus status verificationStatus availability';
 
 // @route   GET /api/experts
 // @desc    Get all experts with filtering and search
@@ -105,10 +105,10 @@ const { protect, authorizeRoles } = require('../middleware/authMiddleware');
 const Consultation = require('../models/Consultation');
 
 // @route   PUT /api/experts/settings
-// @desc    Update expert settings (password, notifications, bank)
+// @desc    Update expert settings (password, notifications, consultationServices, bank)
 router.put('/settings', protect, authorizeRoles('EXPERT'), async (req, res) => {
   try {
-    const { currentPassword, newPassword, notificationPreferences, bankDetails } = req.body;
+    const { currentPassword, newPassword, notificationPreferences, consultationServices, bankDetails } = req.body;
     const expert = await Expert.findById(req.user._id);
     
     if (!expert) return res.status(404).json({ message: 'Expert not found' });
@@ -123,6 +123,14 @@ router.put('/settings', protect, authorizeRoles('EXPERT'), async (req, res) => {
 
     if (notificationPreferences) {
       expert.notificationPreferences = { ...expert.notificationPreferences, ...notificationPreferences };
+    }
+
+    if (consultationServices && typeof consultationServices === 'object') {
+      expert.consultationServices = {
+        chat: consultationServices.chat !== undefined ? Boolean(consultationServices.chat) : (expert.consultationServices?.chat ?? true),
+        audio: consultationServices.audio !== undefined ? Boolean(consultationServices.audio) : (expert.consultationServices?.audio ?? true),
+        video: consultationServices.video !== undefined ? Boolean(consultationServices.video) : (expert.consultationServices?.video ?? true)
+      };
     }
 
     if (bankDetails) {
@@ -181,6 +189,16 @@ router.put('/settings', protect, authorizeRoles('EXPERT'), async (req, res) => {
     }
 
     await expert.save();
+    if (consultationServices && typeof consultationServices === 'object') {
+      const io = req.app.get('io');
+      if (io) {
+        io.emit('expert_status_changed', {
+          expertId: expert._id.toString(),
+          onlineStatus: expert.onlineStatus,
+          consultationServices: expert.consultationServices
+        });
+      }
+    }
     // Return updated expert without password
     const updatedExpert = await Expert.findById(expert._id).select('-password');
     res.json({ message: 'Settings updated successfully', expert: updatedExpert });

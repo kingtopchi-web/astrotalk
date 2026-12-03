@@ -117,6 +117,15 @@ const userSchema = new mongoose.Schema({
   },
   theme: { type: String, enum: ['light', 'dark', 'system'], default: 'system' },
   language: { type: String, default: 'en' },
+  suspensionDetails: {
+    isSuspended: { type: Boolean, default: false },
+    type: { type: String, enum: ['TEMPORARY', 'PERMANENT', 'NONE'], default: 'NONE' },
+    reason: { type: String, default: '' },
+    noticeMessage: { type: String, default: '' },
+    suspendedAt: { type: Date, default: null },
+    suspendedUntil: { type: Date, default: null },
+    suspendedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null }
+  },
 }, { timestamps: true });
 
 // Hash password before saving

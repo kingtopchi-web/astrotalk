@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Header from '../../components/Header';
+import { getApiUrl } from '../../utils/apiConfig';
 
 function Experts() {
   const [experts, setExperts] = useState([]);
@@ -13,7 +14,7 @@ function Experts() {
   useEffect(() => {
     const fetchExperts = async () => {
       try {
-        const res = await axios.get('https://experthub.nextgoodtechnologies.in/api/experts');
+        const res = await axios.get(getApiUrl('/experts'));
         setExperts(res.data);
         setLoading(false);
       } catch (err) {

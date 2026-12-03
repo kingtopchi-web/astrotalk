@@ -5,8 +5,11 @@ import {
   markNotificationAsRead, 
   markAllNotificationsAsRead, 
   deleteNotificationItem,
-  clearAllNotifications
+  clearAllNotifications,
+  resolveNotificationTarget,
+  navigateNotificationTarget
 } from '../../utils/notificationService';
+import { createSocket } from '../../utils/socket';
 import { 
   Bell, 
   Check, 
@@ -50,54 +53,30 @@ function ExpertNotifications() {
     };
 
     window.addEventListener('notifications-updated', handleUpdate);
-    return () => window.removeEventListener('notifications-updated', handleUpdate);
+
+    let socket = null;
+    try {
+      socket = createSocket();
+      let storedUser = null;
+      try { storedUser = JSON.parse(localStorage.getItem('user')); } catch (e) {}
+      if (storedUser?._id) socket.emit('join_user', storedUser._id);
+      socket.emit('join_role', 'EXPERT');
+      socket.on('new_notification', handleUpdate);
+      socket.on('admin_broadcast_announcement', handleUpdate);
+    } catch (e) {}
+
+    return () => {
+      window.removeEventListener('notifications-updated', handleUpdate);
+      if (socket) {
+        socket.off('new_notification', handleUpdate);
+        socket.off('admin_broadcast_announcement', handleUpdate);
+        socket.disconnect();
+      }
+    };
   }, []);
 
   // Expert route resolution & normalization
-  const resolveTargetLink = (notif) => {
-    if (!notif) return null;
-    let target = (notif.link || '').trim();
-
-    if (!target) {
-      switch (notif.type) {
-        case 'consultation_request':
-        case 'incoming_call':
-        case 'booking_confirmed':
-        case 'expert_ready':
-        case 'rate_consultation':
-          target = '/expert/consultations';
-          break;
-        case 'chat_message':
-          target = '/expert/messages';
-          break;
-        case 'earnings_update':
-        case 'wallet_update':
-        case 'wallet_recharge':
-        case 'payout_request':
-        case 'payout_processed':
-          target = '/expert/earnings';
-          break;
-        case 'upcoming_session':
-          target = '/expert/schedule';
-          break;
-        default:
-          target = '';
-      }
-    }
-
-    if (target.startsWith('/consultations/')) {
-      const consultationId = target.replace('/consultations/', '').split('?')[0];
-      target = `/live/${consultationId}?type=video`;
-    }
-
-    if (target === '/bookings' || target === '/booking') target = '/expert/consultations';
-    if (target === '/wallet') target = '/expert/earnings';
-    if (target === '/messages') target = '/expert/messages';
-    if (target === '/profile') target = '/expert/profile';
-    if (target === '/settings') target = '/expert/settings';
-
-    return target;
-  };
+  const resolveTargetLink = (notif) => resolveNotificationTarget(notif, 'EXPERT');
 
   const handleMarkAsRead = async (id, e) => {
     if (e) e.stopPropagation();
@@ -137,8 +116,8 @@ function ExpertNotifications() {
     }
 
     const target = resolveTargetLink(notif);
-    if (target) {
-      navigate(target);
+    if (target && notif.type !== 'system_alert') {
+      navigateNotificationTarget(target, navigate);
     } else {
       setSelectedNotification(notif);
     }
@@ -168,7 +147,7 @@ function ExpertNotifications() {
     const target = resolveTargetLink(notif);
     setSelectedNotification(null);
     if (target) {
-      navigate(target);
+      navigateNotificationTarget(target, navigate);
     }
   };
 
@@ -328,7 +307,7 @@ function ExpertNotifications() {
                     </p>
 
                     <div className="mt-3 flex items-center gap-3 flex-wrap">
-                      {targetLink ? (
+                      {targetLink && notif.type !== 'system_alert' ? (
                         <button
                           type="button"
                           onClick={(e) => handleDirectNavigate(notif, e)}
@@ -341,9 +320,9 @@ function ExpertNotifications() {
                         <button
                           type="button"
                           onClick={(e) => handleOpenDetailModal(notif, e)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-muted text-on-surface hover:bg-primary/10 hover:text-primary text-xs font-bold transition-all cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary hover:text-background text-xs font-bold transition-all cursor-pointer"
                         >
-                          View announcement
+                          {notif.actionText || 'View Notice'}
                           <ExternalLink size={13} />
                         </button>
                       )}
@@ -381,8 +360,14 @@ function ExpertNotifications() {
 
       {/* Modal for Details ("Ander Jana") */}
       {selectedNotification && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-surface-card border border-border text-on-background rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden p-6 space-y-4 animate-in zoom-in-95 duration-150">
+        <div
+          onClick={() => setSelectedNotification(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-surface-card border border-border text-on-background rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden p-6 space-y-4 animate-in zoom-in-95 duration-150"
+          >
             
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">

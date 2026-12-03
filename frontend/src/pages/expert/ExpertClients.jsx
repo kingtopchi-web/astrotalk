@@ -1,13 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { Mail, Phone, Calendar, IndianRupee, Search } from 'lucide-react';
+import { Mail, Phone, Calendar, IndianRupee, Search, Flag } from 'lucide-react';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
+import { getApiUrl } from '../../utils/apiConfig';
+import ReportModal from '../../components/ReportModal';
 
 const ExpertClients = () => {
   const { user } = useAuth();
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [reportTarget, setReportTarget] = useState(null);
 
   useEffect(() => {
     fetchClients();
@@ -16,7 +19,7 @@ const ExpertClients = () => {
   const fetchClients = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await axios.get('https://experthub.nextgoodtechnologies.in/api/experts/my-clients', {
+      const response = await axios.get(getApiUrl('/experts/my-clients'), {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (Array.isArray(response.data)) {
@@ -127,9 +130,20 @@ const ExpertClients = () => {
                     </div>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <a href={`/expert/messages?user=${client._id}`} className="inline-flex items-center justify-center px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors">
-                      Message
-                    </a>
+                    <div className="inline-flex items-center gap-2">
+                      <a href={`/expert/messages?user=${client._id}`} className="inline-flex items-center justify-center px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors">
+                        Message
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setReportTarget({ reportedId: client._id, reportedName: client.name, reportedRole: 'USER' })}
+                        className="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                        title="Report Client"
+                      >
+                        <Flag size={14} />
+                        <span>Report</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -149,6 +163,15 @@ const ExpertClients = () => {
           </table>
         </div>
       </div>
+
+      <ReportModal
+        isOpen={Boolean(reportTarget)}
+        onClose={() => setReportTarget(null)}
+        reportedId={reportTarget?.reportedId}
+        reportedName={reportTarget?.reportedName}
+        reportedRole={reportTarget?.reportedRole || 'USER'}
+        context="CLIENT_LIST"
+      />
     </div>
   );
 };

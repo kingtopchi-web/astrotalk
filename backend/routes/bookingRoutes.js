@@ -155,6 +155,15 @@ const handleStartFreeConsultation = async (req, res) => {
     const requestedType = (req.body.type || 'call').toLowerCase();
     const sessionType = (requestedType === 'chat') ? 'chat' : 'call';
 
+    const { isConsultationModeEnabled, getServiceUnavailableMessage } = require('../utils/serviceAvailability');
+    if (!isConsultationModeEnabled(expert, sessionType)) {
+      return res.status(400).json({
+        success: false,
+        message: getServiceUnavailableMessage(sessionType),
+        code: 'SERVICE_UNAVAILABLE'
+      });
+    }
+
     // Create Free Consultation with isFree: true, zero cost, zero expert earning
     const consultation = new Consultation({
       clientModel: clientIsExpert ? 'Expert' : 'User',
@@ -336,6 +345,15 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
     if (lowerType === 'video') schemaType = 'video';
     else if (lowerType === 'chat') schemaType = 'chat';
     else schemaType = 'call';
+
+    const { isConsultationModeEnabled, getServiceUnavailableMessage } = require('../utils/serviceAvailability');
+    if (!isConsultationModeEnabled(expert, type || schemaType)) {
+      return res.status(400).json({
+        success: false,
+        message: getServiceUnavailableMessage(type || schemaType),
+        code: 'SERVICE_UNAVAILABLE'
+      });
+    }
 
     const isFreeBooking = Boolean(isFree);
 

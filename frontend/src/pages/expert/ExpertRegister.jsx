@@ -536,9 +536,9 @@ const ExpertRegister = () => {
                       ? 'bg-blue-50/90 border-blue-200 text-blue-950'
                       : 'bg-slate-50 border-slate-200 text-slate-800'
                 }`}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0 shadow-2xs mt-0.5 ${
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0 shadow-2xs ${
                         hasCustomRate
                           ? 'bg-emerald-600 text-white'
                           : isManual
@@ -566,21 +566,6 @@ const ExpertRegister = () => {
                             {hasCustomRate ? 'Category Custom Rate' : isManual ? 'Standard Platform Rate' : 'Default Fallback Rate'}
                           </span>
                         </div>
-                        <p className="text-[11px] opacity-85 mt-1 leading-relaxed">
-                          {isManual ? (
-                            <>
-                              Manually entered category par Admin ki configured <strong>Platform Fee ({rate}%)</strong> lagegi. Consultation hone par <strong>{expertShare}%</strong> seedhe aapke wallet me milega.
-                            </>
-                          ) : hasCustomRate ? (
-                            <>
-                              Admin dwara <strong>{selectedCat.name}</strong> category ke liye dynamic commission <strong>{rate}%</strong> set kiya gaya hai. Har consultation ka <strong>{expertShare}%</strong> share aapka hoga.
-                            </>
-                          ) : (
-                            <>
-                              Is category par platform ki standard default fee <strong>{rate}%</strong> lagegi. Aapko har consultation ka <strong>{expertShare}%</strong> payout milega.
-                            </>
-                          )}
-                        </p>
                       </div>
                     </div>
 

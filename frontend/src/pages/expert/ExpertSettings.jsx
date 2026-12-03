@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Save, Bell, Lock, Building2, XCircle, Check, ShieldCheck, Upload, Eye, CheckCircle, Clock, AlertTriangle, FileText, X } from 'lucide-react';
+import { Save, Bell, Lock, Building2, XCircle, Check, ShieldCheck, Upload, Eye, CheckCircle, Clock, AlertTriangle, FileText, X, SlidersHorizontal, Phone, Video, MessageSquare } from 'lucide-react';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import { getApiUrl } from '../../utils/apiConfig';
@@ -166,6 +166,11 @@ const ExpertSettings = () => {
       email: true,
       push: true
     },
+    consultationServices: {
+      chat: true,
+      audio: true,
+      video: true
+    },
     bankDetails: {
       accountName: '',
       accountNumber: '',
@@ -182,6 +187,11 @@ const ExpertSettings = () => {
       setFormData(prev => ({
         ...prev,
         notificationPreferences: user.notificationPreferences || { email: true, push: true },
+        consultationServices: {
+          chat: user.consultationServices?.chat !== false,
+          audio: user.consultationServices?.audio !== false,
+          video: user.consultationServices?.video !== false
+        },
         bankDetails: {
           accountName: user.bankDetails?.accountName || '',
           accountNumber: user.bankDetails?.accountNumber || '',
@@ -297,6 +307,54 @@ const ExpertSettings = () => {
       }));
     } else {
       setFormData(prev => ({ ...prev, [name]: value }));
+    }
+  };
+
+  const handleToggleConsultationService = async (modeKey, modeLabel) => {
+    const nextValue = !formData.consultationServices[modeKey];
+    const updatedServices = {
+      ...formData.consultationServices,
+      [modeKey]: nextValue
+    };
+
+    // Optimistic UI update
+    setFormData(prev => ({
+      ...prev,
+      consultationServices: updatedServices
+    }));
+    setStatusMessage({ type: '', text: '' });
+
+    try {
+      const token = localStorage.getItem('token');
+      const res = await axios.put(
+        getApiUrl('/experts/settings'),
+        { consultationServices: updatedServices },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const saved = res.data?.expert?.consultationServices || updatedServices;
+      setFormData(prev => ({ ...prev, consultationServices: saved }));
+      if (updateUser) {
+        updateUser({ consultationServices: saved });
+      }
+      setStatusMessage({
+        type: 'success',
+        text: nextValue
+          ? `${modeLabel} is now Active on your profile and cards.`
+          : `${modeLabel} is now Hidden ("Not Available Now") on your cards. Other modes stay active.`
+      });
+    } catch (error) {
+      // Revert on failure
+      setFormData(prev => ({
+        ...prev,
+        consultationServices: {
+          ...prev.consultationServices,
+          [modeKey]: !nextValue
+        }
+      }));
+      setStatusMessage({
+        type: 'error',
+        text: error.response?.data?.message || `Failed to update ${modeLabel} availability`
+      });
     }
   };
 
@@ -425,6 +483,22 @@ const ExpertSettings = () => {
           <button 
             type="button"
             onClick={() => {
+              setActiveTab('services');
+              setStatusMessage({ type: '', text: '' });
+            }}
+            className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer ${
+              activeTab === 'services' 
+                ? 'bg-[#D97706] text-white shadow-xs' 
+                : 'text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/80 dark:hover:bg-slate-800'
+            }`}
+          >
+            <SlidersHorizontal size={18} />
+            <span>Consultation Modes</span>
+          </button>
+
+          <button 
+            type="button"
+            onClick={() => {
               setActiveTab('security');
               setStatusMessage({ type: '', text: '' });
             }}
@@ -530,6 +604,114 @@ const ExpertSettings = () => {
                   <Save size={16} />
                   <span>{loading ? 'Saving...' : 'Save Preferences'}</span>
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Consultation Modes Availability Tab */}
+          {activeTab === 'services' && (
+            <div className="space-y-6 w-full">
+              <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+                <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">Consultation Modes Availability</h2>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  Control which consultation services (Chat, Audio Call, Video Call) are open for booking. Hidden services will show <strong className="text-rose-600">&ldquo;Not Available Now&rdquo;</strong> on your cards while other services remain active.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {[
+                  {
+                    key: 'chat',
+                    label: 'Chat Consultation',
+                    hindi: 'चैट परामर्श',
+                    desc: 'Allow users to start instant or scheduled text chats with you.',
+                    icon: MessageSquare,
+                    activeBg: 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800',
+                    iconBg: 'bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-300',
+                    toggleColor: 'bg-blue-600'
+                  },
+                  {
+                    key: 'audio',
+                    label: 'Audio / Voice Call',
+                    hindi: 'वॉइस / ऑडियो कॉल',
+                    desc: 'Allow users to start voice calls (paid or free trial) with you.',
+                    icon: Phone,
+                    activeBg: 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800',
+                    iconBg: 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-300',
+                    toggleColor: 'bg-emerald-600'
+                  },
+                  {
+                    key: 'video',
+                    label: 'Video Call',
+                    hindi: 'वीडियो कॉल',
+                    desc: 'Allow users to start face-to-face video consultations with you.',
+                    icon: Video,
+                    activeBg: 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800',
+                    iconBg: 'bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-300',
+                    toggleColor: 'bg-amber-500'
+                  }
+                ].map((mode) => {
+                  const isEnabled = formData.consultationServices?.[mode.key] !== false;
+                  const Icon = mode.icon;
+                  return (
+                    <div
+                      key={mode.key}
+                      className={`p-5 rounded-2xl border transition-all flex flex-col justify-between gap-4 shadow-2xs ${
+                        isEnabled
+                          ? mode.activeBg
+                          : 'bg-slate-100/80 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            isEnabled ? mode.iconBg : 'bg-slate-200 dark:bg-slate-700 text-slate-500'
+                          }`}>
+                            <Icon size={20} />
+                          </div>
+                          <div>
+                            <h3 className="font-bold text-sm text-slate-900 dark:text-white leading-tight">{mode.label}</h3>
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{mode.hindi}</span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          onClick={() => handleToggleConsultationService(mode.key, mode.label)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            isEnabled ? mode.toggleColor : 'bg-slate-300 dark:bg-slate-600'
+                          }`}
+                          title={isEnabled ? `Hide ${mode.label}` : `Enable ${mode.label}`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                              isEnabled ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {mode.desc}
+                      </p>
+
+                      <div className="pt-2 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between">
+                        <span className={`text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                          isEnabled
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                        }`}>
+                          {isEnabled ? 'Active on Cards' : 'Not Available Now'}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-400">
+                          {isEnabled ? 'Tap switch to hide' : 'Tap switch to enable'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

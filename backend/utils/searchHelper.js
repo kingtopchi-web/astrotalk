@@ -143,7 +143,7 @@ async function searchExperts({
   const isDistanceFilteringActive = adminMinDistanceKm > 0 && Boolean(resolvedUserCoords);
 
   // Public whitelist fields - strictly exclude sensitive details (passwords, bankDetails, walletBalance, mobile, etc.)
-  const PUBLIC_EXPERT_FIELDS = 'name specialty qualification specialization experience bio languages country latitude longitude location rates pricePerMinute rating reviewsCount profileImage categoryId subCategoryId onlineStatus status verificationStatus availability';
+  const PUBLIC_EXPERT_FIELDS = 'name specialty qualification specialization experience bio languages country latitude longitude location rates consultationServices pricePerMinute rating reviewsCount profileImage categoryId subCategoryId onlineStatus status verificationStatus availability';
 
   // Case 1: No search term -> standard query
   if (!queryTerm) {

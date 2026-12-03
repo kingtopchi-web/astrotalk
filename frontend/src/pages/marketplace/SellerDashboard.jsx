@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
   Package, PlusCircle, TrendingUp, DollarSign, ShoppingCart,
   Eye, Edit3, Trash2, CheckCircle2, AlertTriangle, Clock,
-  ArrowRight, ShieldCheck, RefreshCw, Layers, CreditCard, Building2, CheckCircle, X
+  ArrowLeft, ArrowRight, ShieldCheck, RefreshCw, Layers, CreditCard, Building2, CheckCircle, X
 } from 'lucide-react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
@@ -242,7 +242,22 @@ export default function SellerDashboard() {
           {/* Top Title Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.history.length > 1) {
+                      navigate(-1);
+                    } else {
+                      navigate(auth.user?.role === 'EXPERT' ? '/expert/dashboard' : '/marketplace');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shadow-2xs"
+                  title="Go Back"
+                >
+                  <ArrowLeft size={13} />
+                  <span>Back</span>
+                </button>
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 dark:bg-blue-950 text-blue-600 border border-blue-200 dark:border-blue-900">
                   Seller Hub
                 </span>

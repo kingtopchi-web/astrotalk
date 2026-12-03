@@ -67,12 +67,11 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
   const peerConnectionRef = useRef(null);
   const localStreamRef = useRef(null);
   
+  const consultationExpertId = typeof consultation?.expert === 'object' ? consultation?.expert?._id : consultation?.expert;
   const isExpert = Boolean(
-    user?.role === 'EXPERT' ||
-    (consultation?.expert && user?._id && (
-      (typeof consultation.expert === 'object' && consultation.expert._id?.toString() === user._id?.toString()) ||
-      consultation.expert.toString() === user._id?.toString()
-    ))
+    consultation
+      ? (consultationExpertId && user?._id && consultationExpertId.toString() === user._id.toString())
+      : (user?.role === 'EXPERT' && new URLSearchParams(window.location.search).get('incoming') === 'true')
   );
 
   const consultationRef = useRef(consultation);
@@ -145,28 +144,28 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
 
   useEffect(() => {
     if (!user) return; // Wait for auth to load
-
-    const urlIncoming = new URLSearchParams(window.location.search).get('incoming') === 'true';
-    const expertShouldBeIncoming = user.role === 'EXPERT' && !new URLSearchParams(window.location.search).has('incoming');
-    const finalIsIncoming = urlIncoming || expertShouldBeIncoming;
-    
-    setIsIncoming(finalIsIncoming);
-    if (finalIsIncoming) {
-      setCallAccepted(false);
-    }
-
-    fetchSessionData(finalIsIncoming);
+    fetchSessionData();
   }, [consultationId, user]);
 
-  const fetchSessionData = async (incomingFlag) => {
+  const fetchSessionData = async () => {
     try {
       const token = localStorage.getItem('token');
       // Fetch consultation details
       const res = await axios.get(getApiUrl(`/bookings/${consultationId}`), {
         headers: { Authorization: `Bearer ${token}` }
       });
+
+      const fetchedExpertId = typeof res.data?.expert === 'object' ? res.data.expert?._id : res.data?.expert;
+      const actualIsExpert = Boolean(fetchedExpertId && user?._id && fetchedExpertId.toString() === user._id.toString());
+      const params = new URLSearchParams(window.location.search);
+      const urlIncoming = params.get('incoming') === 'true';
+      const expertShouldBeIncoming = actualIsExpert && !params.has('incoming');
+      const incomingFlag = actualIsExpert && (urlIncoming || expertShouldBeIncoming);
+
       setConsultation(res.data);
-      setRemoteUser(isExpert ? res.data.user : res.data.expert);
+      setRemoteUser(actualIsExpert ? res.data.user : res.data.expert);
+      setIsIncoming(incomingFlag);
+      setCallAccepted(!incomingFlag);
 
       // Fetch video session status
       const statusRes = await axios.get(getApiUrl(`/video/sessions/${consultationId}/status`), {
@@ -200,7 +199,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
       // Auto join and force start for a seamless ringing experience
       // If incoming, don't join until accepted!
       if (!incomingFlag) {
-        if (isExpert) {
+        if (actualIsExpert) {
            await axios.post(getApiUrl(`/video/expert/sessions/${consultationId}/join`), {}, { headers: { Authorization: `Bearer ${token}` } }).catch(()=>{});
            await axios.post(getApiUrl(`/video/expert/sessions/${consultationId}/start`), {}, { headers: { Authorization: `Bearer ${token}` } }).catch(()=>{});
         } else {
@@ -208,8 +207,8 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
         }
       }
       
-      // Fetch user wallet balance for pay-as-you-go live metering
-      if (!isExpert) {
+      // Fetch user wallet balance for pay-as-you-go live metering (caller side)
+      if (!actualIsExpert) {
         try {
           const wRes = await axios.get(getApiUrl('/wallet'), {
             headers: { Authorization: `Bearer ${token}` }
@@ -388,9 +387,10 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
     };
   }, [sessionStatus, isConnected, isIncoming, callAccepted]);
 
-  // WebRTC setup - Runs when LIVE
+  // WebRTC setup - Runs when LIVE and consultation is loaded
   useEffect(() => {
     if (sessionStatus !== 'LIVE') return;
+    if (!consultation) return;
     if (isIncoming && !callAccepted) return; // Don't start WebRTC until accepted
     if (!socketRef.current) return;
     if (peerConnectionRef.current) return; // Already started

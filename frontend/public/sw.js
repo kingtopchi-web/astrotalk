@@ -43,7 +43,7 @@ self.addEventListener('push', (event) => {
     body: payload.body || 'You have an incoming consultation request.',
     icon: payload.icon || '/logo.png',
     badge: payload.badge || '/logo.png',
-    tag: payload.tag || (data.consultationId ? `call_${data.consultationId}` : 'experthub_notification'),
+    tag: payload.tag || (data.consultationId ? `call_${data.consultationId}` : `experthub_notification_${Date.now()}`),
     renotify: payload.renotify !== false,
     requireInteraction: payload.requireInteraction !== undefined ? payload.requireInteraction : isCall, // Persistent for calls
     vibrate: payload.vibrate || (isCall ? [300, 150, 300, 150, 500, 200, 300, 150, 500] : [200, 100, 200]),
@@ -65,17 +65,21 @@ self.addEventListener('push', (event) => {
   };
 
   event.waitUntil(
-    self.registration.showNotification(title, options).then(() => {
-      // Also notify any currently open client tabs
-      return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-        clientList.forEach((client) => {
-          client.postMessage({
-            type: 'PUSH_NOTIFICATION_RECEIVED',
-            payload: { title, ...options }
+    self.registration.showNotification(title, options)
+      .then(() => {
+        // Also notify any currently open client tabs
+        return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+          clientList.forEach((client) => {
+            client.postMessage({
+              type: 'PUSH_NOTIFICATION_RECEIVED',
+              payload: { title, ...options }
+            });
           });
         });
-      });
-    })
+      })
+      .catch((err) => {
+        console.error('[ServiceWorker] showNotification failed:', err);
+      })
   );
 });
 

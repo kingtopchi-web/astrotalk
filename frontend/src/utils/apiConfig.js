@@ -34,10 +34,8 @@ export const fetchFreeChatConfig = async (expertId = null) => {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const queryParam = expertId ? `?expertId=${encodeURIComponent(expertId)}` : '';
 
-  // Try primary status endpoint (tries local or prod depending on host)
-  const candidateUrls = isLocalhost
-    ? [`${LOCAL_API_URL}/bookings/free-chat-status${queryParam}`, `${PROD_API_URL}/bookings/free-chat-status${queryParam}`]
-    : [`${PROD_API_URL}/bookings/free-chat-status${queryParam}`, `${LOCAL_API_URL}/bookings/free-chat-status${queryParam}`];
+  // Query active environment endpoint (no cross-origin fallback to live prod from localhost or vice versa)
+  const candidateUrls = [`${API_BASE_URL}/bookings/free-chat-status${queryParam}`];
 
   for (const url of candidateUrls) {
     try {
@@ -46,14 +44,12 @@ export const fetchFreeChatConfig = async (expertId = null) => {
         return res.data;
       }
     } catch (e) {
-      // Continue to next candidate
+      // Continue
     }
   }
 
   // Fallback: public stats or public settings
-  const publicUrls = isLocalhost
-    ? [`${LOCAL_API_URL}/public/stats`, `${PROD_API_URL}/public/stats`]
-    : [`${PROD_API_URL}/public/stats`, `${LOCAL_API_URL}/public/stats`];
+  const publicUrls = [`${API_BASE_URL}/public/stats`];
 
   for (const url of publicUrls) {
     try {

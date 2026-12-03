@@ -63,7 +63,8 @@ export default function AddProduct() {
     '1. This digital product is licensed for commercial or personal use according to selected license scope.\n2. Redistribution, resale, or sublicensing as a standalone asset is strictly prohibited.\n3. Due to the digital nature of downloadable assets, refunds are handled on an exception basis.'
   );
   const [tagInput, setTagInput] = useState('');
-  const [tags, setTags] = useState(['nextjs', 'typescript', 'boilerplate']);
+  const [tags, setTags] = useState([]);
+  const [popularSuggestions, setPopularSuggestions] = useState([]);
 
   // Pay What You Want toggle
   const [payWhatYouWant, setPayWhatYouWant] = useState(false);
@@ -84,16 +85,35 @@ export default function AddProduct() {
 
   const textareaRef = useRef(null);
 
-  // Popular tag suggestions
-  const popularSuggestions = ['react', 'nodejs', 'tailwind', 'ui-kit', 'ebook', 'figma'];
-
-  // Fetch categories & existing product if in edit mode
+  // Fetch categories, dynamic popular tags, & existing product if in edit mode
   useEffect(() => {
     fetchCategories();
+    fetchPopularTags();
     if (isEdit) {
       fetchExistingProduct();
     }
   }, [id]);
+
+  const fetchPopularTags = async () => {
+    try {
+      const res = await axios.get(getApiUrl('/marketplace/products?limit=40'));
+      const products = res.data?.products || [];
+      const freq = {};
+      products.forEach((p) => {
+        (p.tags || []).forEach((t) => {
+          const clean = String(t || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+          if (clean) freq[clean] = (freq[clean] || 0) + 1;
+        });
+      });
+      const ranked = Object.entries(freq)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([tag]) => tag);
+      setPopularSuggestions(ranked);
+    } catch (err) {
+      setPopularSuggestions([]);
+    }
+  };
 
   const fetchCategories = async () => {
     try {
@@ -517,32 +537,45 @@ export default function AddProduct() {
                     </span>
                   ))}
                   {tags.length < 6 && (
-                    <input
-                      type="text"
-                      placeholder={tags.length === 0 ? "Type tag & press enter..." : "Add tag..."}
-                      value={tagInput}
-                      onChange={(e) => setTagInput(e.target.value)}
-                      onKeyDown={handleAddTag}
-                      className="flex-1 min-w-[130px] bg-transparent text-xs sm:text-sm outline-none px-1 font-medium text-slate-700"
-                    />
+                    <div className="flex items-center gap-1.5 flex-1 min-w-[160px]">
+                      <input
+                        type="text"
+                        placeholder={tags.length === 0 ? "Type tag & press Enter or Add..." : "Add tag..."}
+                        value={tagInput}
+                        onChange={(e) => setTagInput(e.target.value)}
+                        onKeyDown={handleAddTag}
+                        className="flex-1 min-w-[100px] bg-transparent text-xs sm:text-sm outline-none px-1 font-medium text-slate-700"
+                      />
+                      {tagInput.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => addTagValue(tagInput)}
+                          className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                        >
+                          + Add
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                {/* Popular suggestions */}
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="font-extrabold uppercase tracking-wider text-slate-400">Popular Suggestions:</span>
-                  {popularSuggestions.map((sug) => (
-                    <button
-                      key={sug}
-                      type="button"
-                      onClick={() => addTagValue(sug)}
-                      disabled={tags.includes(sug) || tags.length >= 6}
-                      className="text-blue-600 hover:text-blue-800 font-semibold disabled:opacity-40 disabled:hover:text-blue-600 cursor-pointer"
-                    >
-                      +{sug}
-                    </button>
-                  ))}
-                </div>
+                {/* Dynamic popular suggestions from live marketplace tags */}
+                {popularSuggestions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-extrabold uppercase tracking-wider text-slate-400">Trending Tags:</span>
+                    {popularSuggestions.map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        onClick={() => addTagValue(sug)}
+                        disabled={tags.includes(sug) || tags.length >= 6}
+                        className="text-blue-600 hover:text-blue-800 font-semibold disabled:opacity-40 disabled:hover:text-blue-600 cursor-pointer"
+                      >
+                        +{sug}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Description with Markdown Toolbar */}

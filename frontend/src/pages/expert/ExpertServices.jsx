@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Briefcase, Plus, Edit2, Trash2, Power, Eye, CheckCircle2, Clock } from 'lucide-react';
+import { getApiUrl } from '../../utils/apiConfig';
 
 function ExpertServices() {
   const [services, setServices] = useState([]);
@@ -37,7 +38,7 @@ function ExpertServices() {
   const fetchServices = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await axios.get('https://experthub.nextgoodtechnologies.in/api/expert-services', {
+      const res = await axios.get(getApiUrl('/expert-services'), {
         headers: { Authorization: `Bearer ${token}` }
       });
       setServices(res.data);
@@ -50,7 +51,7 @@ function ExpertServices() {
 
   const fetchCategories = async () => {
     try {
-      const res = await axios.get('https://experthub.nextgoodtechnologies.in/api/categories');
+      const res = await axios.get(getApiUrl('/categories'));
       setCategories(res.data);
     } catch (err) {
       console.error('Error fetching categories:', err);
@@ -59,7 +60,7 @@ function ExpertServices() {
 
   const fetchSubcategories = async (categoryId) => {
     try {
-      const res = await axios.get(`https://experthub.nextgoodtechnologies.in/api/categories/${categoryId}/subcategories`);
+      const res = await axios.get(getApiUrl(`/categories/${categoryId}/subcategories`));
       setSubcategories(res.data);
     } catch (err) {
       console.error('Error fetching subcategories:', err);
@@ -115,10 +116,10 @@ function ExpertServices() {
       };
 
       if (editingId) {
-        await axios.put(`https://experthub.nextgoodtechnologies.in/api/expert-services/${editingId}`, payload, config);
+        await axios.put(getApiUrl(`/expert-services/${editingId}`), payload, config);
         alert('Service updated successfully.');
       } else {
-        await axios.post('https://experthub.nextgoodtechnologies.in/api/expert-services', payload, config);
+        await axios.post(getApiUrl('/expert-services'), payload, config);
         alert('Service created successfully.');
       }
       setShowModal(false);
@@ -138,7 +139,7 @@ function ExpertServices() {
 
     try {
       const token = localStorage.getItem('token');
-      await axios.put(`https://experthub.nextgoodtechnologies.in/api/expert-services/${service._id}`, { status: newStatus }, {
+      await axios.put(getApiUrl(`/expert-services/${service._id}`), { status: newStatus }, {
         headers: { Authorization: `Bearer ${token}` }
       });
       alert(`Service ${newStatus === 'ACTIVE' ? 'is now available for booking.' : 'deactivated successfully.'}`);
@@ -152,7 +153,7 @@ function ExpertServices() {
     if (!window.confirm('Are you sure you want to delete this service? It will be archived to preserve historical bookings.')) return;
     try {
       const token = localStorage.getItem('token');
-      await axios.delete(`https://experthub.nextgoodtechnologies.in/api/expert-services/${id}`, {
+      await axios.delete(getApiUrl(`/expert-services/${id}`), {
         headers: { Authorization: `Bearer ${token}` }
       });
       fetchServices();

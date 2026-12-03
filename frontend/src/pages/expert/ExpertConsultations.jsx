@@ -16,11 +16,13 @@ import {
   Layers, 
   Printer, 
   X, 
-  Radio 
+  Radio,
+  Flag
 } from 'lucide-react';
 import { getApiUrl } from '../../utils/apiConfig';
 import { createSocket } from '../../utils/socket';
 import { useAuth } from '../../context/AuthContext';
+import ReportModal from '../../components/ReportModal';
 
 function ExpertConsultations() {
   const { user } = useAuth();
@@ -37,6 +39,7 @@ function ExpertConsultations() {
   const [formatFilter, setFormatFilter] = useState('all'); // all, video, chat, call, report
   const [sortBy, setSortBy] = useState('latest'); // latest, oldest, highest_amount
   const [currentPage, setCurrentPage] = useState(1);
+  const [reportTarget, setReportTarget] = useState(null);
   const itemsPerPage = 8;
 
   // Modals state
@@ -872,6 +875,24 @@ function ExpertConsultations() {
                           </span>
                         )}
 
+                        {/* Report Client button */}
+                        {item.user?._id && (
+                          <button
+                            type="button"
+                            onClick={() => setReportTarget({
+                              reportedId: item.user._id,
+                              reportedName: item.user.name || 'Client',
+                              reportedRole: item.clientModel === 'Expert' ? 'EXPERT' : 'USER',
+                              consultationId: item._id
+                            })}
+                            className="px-2.5 py-1.5 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all cursor-pointer inline-flex items-center gap-1"
+                            title="Report User / Client"
+                          >
+                            <Flag size={12} />
+                            <span>Report</span>
+                          </button>
+                        )}
+
                       </div>
 
                     </div>
@@ -1267,6 +1288,16 @@ function ExpertConsultations() {
           </div>
         </div>
       )}
+
+      <ReportModal
+        isOpen={Boolean(reportTarget)}
+        onClose={() => setReportTarget(null)}
+        reportedId={reportTarget?.reportedId}
+        reportedName={reportTarget?.reportedName}
+        reportedRole={reportTarget?.reportedRole || 'USER'}
+        consultationId={reportTarget?.consultationId}
+        context="CONSULTATION"
+      />
 
     </div>
   );

@@ -10,10 +10,12 @@ import {
   CalendarClock,
   ArrowRight,
   UserCheck,
-  ShieldCheck
+  ShieldCheck,
+  Flag
 } from 'lucide-react';
 import UserLayout from '../components/UserLayout';
 import ReviewForm from '../components/ReviewForm';
+import ReportModal from '../components/ReportModal';
 import { getApiUrl } from '../utils/apiConfig';
 
 function Bookings() {
@@ -24,6 +26,7 @@ function Bookings() {
   const initialTab = queryParams.get('tab') || 'upcoming';
   const [activeTab, setActiveTab] = useState(initialTab);
   const [reviewModalData, setReviewModalData] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
 
   useEffect(() => {
     const tab = queryParams.get('tab');
@@ -373,7 +376,7 @@ function Bookings() {
                       )}
 
                       {activeTab === 'past' && booking.rawStatus === 'completed' && (
-                        <div>
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
                           {Boolean(booking.isFree || booking.cost === 0) ? (
                             <span className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold">
                               Free Consultation
@@ -395,6 +398,23 @@ function Bookings() {
                             >
                               <Star size={13} className="fill-white" />
                               <span>Rate & Review</span>
+                            </button>
+                          )}
+
+                          {booking.expertId && (
+                            <button
+                              type="button"
+                              onClick={() => setReportTarget({
+                                reportedId: booking.expertId,
+                                reportedName: booking.expertName,
+                                reportedRole: 'EXPERT',
+                                consultationId: booking.id
+                              })}
+                              className="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                              title="Report Expert"
+                            >
+                              <Flag size={12} />
+                              <span>Report</span>
                             </button>
                           )}
                         </div>
@@ -420,6 +440,16 @@ function Bookings() {
           onClose={() => setReviewModalData(null)}
         />
       )}
+
+      <ReportModal
+        isOpen={Boolean(reportTarget)}
+        onClose={() => setReportTarget(null)}
+        reportedId={reportTarget?.reportedId}
+        reportedName={reportTarget?.reportedName}
+        reportedRole={reportTarget?.reportedRole || 'EXPERT'}
+        consultationId={reportTarget?.consultationId}
+        context="CONSULTATION"
+      />
     </UserLayout>
   );
 }

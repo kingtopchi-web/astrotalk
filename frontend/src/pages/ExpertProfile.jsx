@@ -22,11 +22,15 @@ import {
   X,
   Wallet,
   Bell,
-  Sparkles
+  Sparkles,
+  Flag
 } from 'lucide-react';
 import BookAppointmentModal from '../components/BookAppointmentModal';
 import FreeCallShareModal from '../components/FreeCallShareModal';
+import ReportModal from '../components/ReportModal';
 import { useAuth } from '../context/AuthContext';
+import { isExpertServiceAvailable } from '../utils/serviceAvailability';
+import { createSocket } from '../utils/socket';
 
 function ExpertPublicProfile() {
   const { id } = useParams();
@@ -50,6 +54,7 @@ function ExpertPublicProfile() {
   const [shortfallData, setShortfallData] = useState(null);
   const [showAppointmentModal, setShowAppointmentModal] = useState(false);
   const [appointmentInitialType, setAppointmentInitialType] = useState('call');
+  const [showReportModal, setShowReportModal] = useState(false);
 
   // 1-Day Free Call Benefit
   const [freeChatStatus, setFreeChatStatus] = useState(null);
@@ -187,7 +192,8 @@ function ExpertPublicProfile() {
     }
   };
 
-  const openCallModal = async (type) => {
+  const openCallModal = async (type, expertOverride = null) => {
+    const activeExpert = expertOverride || expert;
     const token = localStorage.getItem('token');
     if (!token) {
       showToast("Please login first", "info");
@@ -195,8 +201,13 @@ function ExpertPublicProfile() {
       return;
     }
 
-    if (expert?.onlineStatus !== 'online') {
-      showToast(`${expert?.name || 'Expert'} is currently offline. Please send a connect notification or book a service.`, 'info');
+    if (activeExpert?.onlineStatus !== 'online') {
+      showToast(`${activeExpert?.name || 'Expert'} is currently offline. Please send a connect notification or book a service.`, 'info');
+      return;
+    }
+
+    if (!isExpertServiceAvailable(activeExpert, type)) {
+      showToast('Not Available Now', 'info');
       return;
     }
 
@@ -210,10 +221,10 @@ function ExpertPublicProfile() {
 
     const curBal = await fetchUserWallet();
     const rate = type === 'video' 
-      ? Math.max(20, expert?.rates?.video || expert?.pricePerMinute || 20)
+      ? Math.max(20, activeExpert?.rates?.video || activeExpert?.pricePerMinute || 20)
       : type === 'audio' 
-      ? Math.max(10, expert?.rates?.audio || expert?.pricePerMinute || 10)
-      : Math.max(5, expert?.rates?.chat || expert?.pricePerMinute || 5);
+      ? Math.max(10, activeExpert?.rates?.audio || activeExpert?.pricePerMinute || 10)
+      : Math.max(5, activeExpert?.rates?.chat || activeExpert?.pricePerMinute || 5);
 
     // Require at least 1 minute rate to start
     if (curBal < rate) {
@@ -350,6 +361,19 @@ function ExpertPublicProfile() {
 
         setExpert(expertRes.data);
         setServices(servicesRes.data);
+
+        const params = new URLSearchParams(window.location.search);
+        const action = params.get('action');
+        const normalizedAction = (action === 'call' || action === 'voice') ? 'audio' : action;
+        if (normalizedAction && ['video', 'audio', 'chat'].includes(normalizedAction)) {
+          if (isExpertServiceAvailable(expertRes.data, normalizedAction)) {
+            setTimeout(() => {
+              openCallModal(normalizedAction, expertRes.data);
+            }, 350);
+          } else {
+            showToast('Not Available Now', 'info');
+          }
+        }
       } catch (err) {
         if (err.response?.status === 404) {
           setError('This expert could not be found.');
@@ -362,15 +386,25 @@ function ExpertPublicProfile() {
     };
     fetchExpertAndServices();
     fetchExpertReviews();
+  }, [id]);
 
-    const params = new URLSearchParams(window.location.search);
-    const action = params.get('action');
-    const normalizedAction = (action === 'call' || action === 'voice') ? 'audio' : action;
-    if (normalizedAction && ['video', 'audio', 'chat'].includes(normalizedAction)) {
-      setTimeout(() => {
-        openCallModal(normalizedAction);
-      }, 350);
-    }
+  // Listen to real-time expert availability updates (onlineStatus + consultationServices)
+  useEffect(() => {
+    let socket;
+    try {
+      socket = createSocket();
+      socket.on('expert_status_changed', (data) => {
+        if (!data?.expertId || data.expertId.toString() !== id?.toString()) return;
+        setExpert((prev) => prev ? {
+          ...prev,
+          ...(data.onlineStatus !== undefined ? { onlineStatus: data.onlineStatus } : {}),
+          ...(data.consultationServices ? { consultationServices: data.consultationServices } : {})
+        } : prev);
+      });
+    } catch (e) {}
+    return () => {
+      if (socket) socket.disconnect();
+    };
   }, [id]);
 
   const handleConsultClick = (type) => {
@@ -496,7 +530,12 @@ function ExpertPublicProfile() {
                 )}
                 <div className="flex items-center gap-1.5 border-l border-slate-200 pl-4">
                   <MapPin size={16} className="text-slate-400" />
-                  <span>{expert.country || expert.location || 'India'}</span>
+                  <span>
+                    {expert.timezone ||
+                      (expert.location?.city
+                        ? `${expert.location.city}${expert.location.state ? `, ${expert.location.state}` : ''}`
+                        : (expert.country || 'India'))}
+                  </span>
                 </div>
               </div>
               
@@ -538,49 +577,91 @@ function ExpertPublicProfile() {
 
             {expert?.onlineStatus === 'online' ? (
               <>
-                <button 
-                  onClick={() => openCallModal('video')}
-                  className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-extrabold py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95"
-                >
-                  <div className="flex items-center gap-2">
-                    <Video size={15} />
-                    <span>Video Call Now</span>
-                  </div>
-                  <span className="text-[11px] font-bold bg-black/10 px-2 py-0.5 rounded-md">₹{videoRate}/min</span>
-                </button>
-
-                <button 
-                  onClick={() => openCallModal('audio')}
-                  className={`w-full font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95 ${
-                    isExpertFreeEligible()
-                      ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs animate-pulse ring-1 ring-emerald-400'
-                      : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <Phone size={15} className={isExpertFreeEligible() ? "text-white" : "text-emerald-600"} />
-                    <span>{isExpertFreeEligible() ? `Start Free Call (${freeDurationMinutes}m Offer)` : 'Voice Call Now'}</span>
-                  </div>
-                  {isExpertFreeEligible() ? (
-                    <div className="flex items-center gap-1.5 bg-black/20 px-2 py-0.5 rounded-md">
-                      <span className="text-[11px] line-through text-rose-200 font-black decoration-rose-300 decoration-2">₹{audioRate}/m</span>
-                      <span className="text-[11px] font-black text-white">FREE ({freeDurationMinutes}m)</span>
+                {isExpertServiceAvailable(expert, 'video') ? (
+                  <button 
+                    onClick={() => openCallModal('video')}
+                    className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-extrabold py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Video size={15} />
+                      <span>Video Call Now</span>
                     </div>
-                  ) : (
-                    <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-md">₹{audioRate}/min</span>
-                  )}
-                </button>
+                    <span className="text-[11px] font-bold bg-black/10 px-2 py-0.5 rounded-md">₹{videoRate}/min</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full bg-slate-100 text-slate-400 border border-slate-200 font-bold py-2.5 px-4 rounded-xl flex items-center justify-between mb-2 text-xs cursor-not-allowed opacity-75"
+                  >
+                    <div className="flex items-center gap-2 line-through">
+                      <Video size={15} />
+                      <span>Video Call</span>
+                    </div>
+                    <span className="text-[11px] font-extrabold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Not Available Now</span>
+                  </button>
+                )}
+
+                {isExpertServiceAvailable(expert, 'audio') ? (
+                  <button 
+                    onClick={() => openCallModal('audio')}
+                    className={`w-full font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95 ${
+                      isExpertFreeEligible()
+                        ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs animate-pulse ring-1 ring-emerald-400'
+                        : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Phone size={15} className={isExpertFreeEligible() ? "text-white" : "text-emerald-600"} />
+                      <span>{isExpertFreeEligible() ? `Start Free Call (${freeDurationMinutes}m Offer)` : 'Voice Call Now'}</span>
+                    </div>
+                    {isExpertFreeEligible() ? (
+                      <div className="flex items-center gap-1.5 bg-black/20 px-2 py-0.5 rounded-md">
+                        <span className="text-[11px] line-through text-rose-200 font-black decoration-rose-300 decoration-2">₹{audioRate}/m</span>
+                        <span className="text-[11px] font-black text-white">FREE ({freeDurationMinutes}m)</span>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-md">₹{audioRate}/min</span>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full bg-slate-100 text-slate-400 border border-slate-200 font-bold py-2.5 px-4 rounded-xl flex items-center justify-between mb-2 text-xs cursor-not-allowed opacity-75"
+                  >
+                    <div className="flex items-center gap-2 line-through">
+                      <Phone size={15} />
+                      <span>Voice Call</span>
+                    </div>
+                    <span className="text-[11px] font-extrabold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Not Available Now</span>
+                  </button>
+                )}
                 
-                <button 
-                  onClick={() => openCallModal('chat')}
-                  className="w-full bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-200 font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-3 text-xs cursor-pointer active:scale-95"
-                >
-                  <div className="flex items-center gap-2">
-                    <MessageSquare size={15} className="text-slate-600" />
-                    <span>Chat Now</span>
-                  </div>
-                  <span className="text-[11px] font-bold text-slate-700 bg-white px-2 py-0.5 rounded-md">₹{chatRate}/min</span>
-                </button>
+                {isExpertServiceAvailable(expert, 'chat') ? (
+                  <button 
+                    onClick={() => openCallModal('chat')}
+                    className="w-full bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-200 font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-3 text-xs cursor-pointer active:scale-95"
+                  >
+                    <div className="flex items-center gap-2">
+                      <MessageSquare size={15} className="text-slate-600" />
+                      <span>Chat Now</span>
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-700 bg-white px-2 py-0.5 rounded-md">₹{chatRate}/min</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full bg-slate-100 text-slate-400 border border-slate-200 font-bold py-2.5 px-4 rounded-xl flex items-center justify-between mb-3 text-xs cursor-not-allowed opacity-75"
+                  >
+                    <div className="flex items-center gap-2 line-through">
+                      <MessageSquare size={15} />
+                      <span>Chat</span>
+                    </div>
+                    <span className="text-[11px] font-extrabold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Not Available Now</span>
+                  </button>
+                )}
 
                 <div className="flex items-center justify-center md:justify-start gap-1.5 text-[11px] font-bold text-emerald-600">
                   <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>
@@ -599,16 +680,30 @@ function ExpertPublicProfile() {
                 <button
                   type="button"
                   onClick={() => openAppointmentModal('call')}
-                  className="w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm cursor-pointer bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 border border-amber-400"
+                  className="w-full py-2 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm cursor-pointer bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 border border-amber-400 text-center overflow-hidden"
                 >
-                  <CalendarIcon size={14} className="text-slate-950 shrink-0" />
-                  <span>Book Appointment / अपॉइंटमेंट बुक करें</span>
+                  <CalendarIcon size={15} className="text-slate-950 shrink-0" />
+                  <span className="leading-tight">
+                    Book Appointment
+                    <span className="block text-[10px] font-semibold opacity-85">अपॉइंटमेंट बुक करें</span>
+                  </span>
                 </button>
                 <div className="flex items-center justify-center gap-1.5 text-[10px] font-semibold text-slate-500 pt-1">
                   <div className="w-1.5 h-1.5 rounded-full bg-slate-400"></div>
                   Currently Offline (You can book scheduled services above)
                 </div>
               </div>
+            )}
+
+            {user && user._id !== expert?._id && (
+              <button
+                type="button"
+                onClick={() => setShowReportModal(true)}
+                className="w-full mt-2 py-2 px-3 rounded-xl border border-rose-200/80 bg-rose-50/50 hover:bg-rose-50 text-rose-600 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Flag size={13} />
+                <span>Report Expert / शिकायत दर्ज करें</span>
+              </button>
             )}
           </div>
         </div>
@@ -1028,6 +1123,16 @@ function ExpertPublicProfile() {
         onContinue={() => proceedWithFreeCall()}
         expertName={expert?.name}
         freeDuration={freeDurationMinutes}
+      />
+
+      {/* Dynamic Safety Report Modal */}
+      <ReportModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        reportedId={expert?._id}
+        reportedName={expert?.name}
+        reportedRole="EXPERT"
+        context="PROFILE"
       />
 
       <Footer />

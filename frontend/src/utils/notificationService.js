@@ -454,3 +454,92 @@ export const clearAllNotifications = async (role = 'USER') => {
     unreadCount: 0
   };
 };
+
+/**
+ * Resolve notification target link safely across USER and EXPERT roles
+ */
+export const resolveNotificationTarget = (notif, role = 'USER') => {
+  if (!notif) return '';
+  let target = (notif.link || '').trim();
+
+  if (!target) {
+    switch (notif.type) {
+      case 'booking_confirmed':
+      case 'expert_ready':
+      case 'rate_consultation':
+      case 'upcoming_session':
+      case 'consultation_request':
+      case 'incoming_call':
+        target = role === 'EXPERT' ? '/expert/consultations' : '/bookings';
+        break;
+      case 'chat_message':
+        target = role === 'EXPERT' ? '/expert/messages' : '/messages';
+        break;
+      case 'wallet_update':
+      case 'wallet_recharge':
+      case 'wallet_topup':
+      case 'earnings_update':
+      case 'payout_request':
+      case 'payout_processed':
+        target = role === 'EXPERT' ? '/expert/earnings' : '/wallet';
+        break;
+      default:
+        target = '';
+    }
+  }
+
+  if (!target || target === '#') return '';
+
+  // Allow external URLs safely
+  if (/^https?:\/\//i.test(target)) {
+    return target;
+  }
+
+  // Ensure leading slash for internal routes
+  if (!target.startsWith('/')) {
+    target = `/${target}`;
+  }
+
+  // Normalize /consultations/:id to /live/:id
+  if (target.startsWith('/consultations/')) {
+    const consultationId = target.replace('/consultations/', '').split('?')[0];
+    target = `/live/${consultationId}?type=video`;
+  }
+
+  // Self-referential notification page links should open the notice/broadcast modal directly
+  if (target === '/notifications' || target === '/expert/notifications') {
+    return '';
+  }
+
+  if (role === 'EXPERT') {
+    if (target === '/bookings' || target === '/booking' || target === '/consultations') target = '/expert/consultations';
+    else if (target === '/dashboard') target = '/expert/dashboard';
+    else if (target === '/wallet') target = '/expert/earnings';
+    else if (target === '/messages') target = '/expert/messages';
+    else if (target === '/profile') target = '/expert/profile';
+    else if (target === '/settings') target = '/expert/settings';
+    else if (target === '/support') target = '/expert/dashboard';
+  } else {
+    if (target === '/consultations' || target.startsWith('/expert/consultations')) target = '/bookings';
+    else if (target.startsWith('/expert/dashboard')) target = '/dashboard';
+    else if (target.startsWith('/expert/earnings')) target = '/wallet';
+    else if (target.startsWith('/expert/messages')) target = '/messages';
+    else if (target.startsWith('/expert/profile')) target = '/profile';
+    else if (target.startsWith('/expert/settings')) target = '/settings';
+    else if (target.startsWith('/expert/schedule')) target = '/bookings';
+  }
+
+  return target;
+};
+
+/**
+ * Navigate internally via react-router or open external links in a new tab
+ */
+export const navigateNotificationTarget = (target, navigate) => {
+  if (!target) return;
+  if (/^https?:\/\//i.test(target)) {
+    window.open(target, '_blank', 'noopener,noreferrer');
+  } else {
+    navigate(target);
+  }
+};

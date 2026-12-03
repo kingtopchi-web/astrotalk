@@ -5,6 +5,7 @@ import { createSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
 import UserLayout from '../components/UserLayout';
 import ReviewForm from '../components/ReviewForm';
+import ReportModal from '../components/ReportModal';
 import { getApiUrl } from '../utils/apiConfig';
 import { 
   Send, 
@@ -22,7 +23,8 @@ import {
   X,
   AlertTriangle,
   Paperclip,
-  User
+  User,
+  Flag
 } from 'lucide-react';
 
 function Messages() {
@@ -50,6 +52,7 @@ function Messages() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedMsgIds, setSelectedMsgIds] = useState([]);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [reportTarget, setReportTarget] = useState(null);
   const [deleteConfirmModal, setDeleteConfirmModal] = useState(null); // { type: 'single' | 'bulk' | 'clear' | 'conversation', id?: string }
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -834,6 +837,24 @@ function Messages() {
                       <button 
                         onClick={() => {
                           setShowMoreMenu(false);
+                          const other = getOtherParticipant(activeConversation);
+                          if (other?._id) {
+                            setReportTarget({
+                              reportedId: other._id,
+                              reportedName: other.name,
+                              reportedRole: activeConversation?.participants?.find(p => p.participantId?._id === other._id)?.participantModel === 'User' ? 'USER' : 'EXPERT',
+                              conversationId: activeConversation._id
+                            });
+                          }
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer transition-colors"
+                      >
+                        <Flag size={16} className="text-rose-600" />
+                        <span>Report User / Expert</span>
+                      </button>
+                      <button 
+                        onClick={() => {
+                          setShowMoreMenu(false);
                           setDeleteConfirmModal({ type: 'conversation' });
                         }}
                         className="w-full px-4 py-2.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2.5 cursor-pointer transition-colors"
@@ -1190,6 +1211,15 @@ function Messages() {
           }}
         />
       )}
+      <ReportModal
+        isOpen={Boolean(reportTarget)}
+        onClose={() => setReportTarget(null)}
+        reportedId={reportTarget?.reportedId}
+        reportedName={reportTarget?.reportedName}
+        reportedRole={reportTarget?.reportedRole || 'EXPERT'}
+        conversationId={reportTarget?.conversationId}
+        context="CHAT"
+      />
     </UserLayout>
   );
 }
