@@ -13,8 +13,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  RefreshCw,
-  Send
+  RefreshCw
 } from 'lucide-react';
 import {
   isPushSupported,
@@ -23,8 +22,7 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
   fetchNotificationPreferences,
-  updateNotificationPreferences,
-  triggerTestPushNotification
+  updateNotificationPreferences
 } from '../utils/pushManager';
 
 export default function ExpertPushNotificationCard() {
@@ -32,11 +30,12 @@ export default function ExpertPushNotificationCard() {
   const [permission, setPermission] = useState('default');
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [testSending, setTestSending] = useState(false);
   const [statusMessage, setStatusMessage] = useState({ type: '', text: '' });
 
   // PWA install prompt state
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [deferredPrompt, setDeferredPrompt] = useState(() => (
+    typeof window !== 'undefined' ? window.__pwaInstallPrompt || null : null
+  ));
   const [isStandalone, setIsStandalone] = useState(false);
 
   // Notification Preferences
@@ -72,22 +71,55 @@ export default function ExpertPushNotificationCard() {
       });
 
     // 4. Check if running as installed standalone PWA
+    const displayQuery = window.matchMedia('(display-mode: standalone)');
     const checkStandalone = () => {
-      const isDisplayStandalone = window.matchMedia('(display-mode: standalone)').matches;
+      const isDisplayStandalone = displayQuery.matches;
       const isNavStandalone = window.navigator.standalone === true; // iOS Safari
       setIsStandalone(Boolean(isDisplayStandalone || isNavStandalone));
     };
     checkStandalone();
 
-    // 5. Capture PWA beforeinstallprompt event
+    // Sync early global prompt if already captured
+    if (window.__pwaInstallPrompt) {
+      setDeferredPrompt(window.__pwaInstallPrompt);
+    }
+
+    // 5. Capture PWA beforeinstallprompt & installation events
     const handleBeforeInstall = (e) => {
       e.preventDefault();
+      window.__pwaInstallPrompt = e;
       setDeferredPrompt(e);
     };
 
+    const handleGlobalPromptReady = () => {
+      if (window.__pwaInstallPrompt) {
+        setDeferredPrompt(window.__pwaInstallPrompt);
+      }
+    };
+
+    const handleAppInstalled = () => {
+      window.__pwaInstallPrompt = null;
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+      setStatusMessage({ type: 'success', text: 'ExpertHub app successfully installed to your device!' });
+    };
+
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('pwa-install-available', handleGlobalPromptReady);
+    window.addEventListener('pwa-app-installed', handleAppInstalled);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    if (displayQuery.addEventListener) {
+      displayQuery.addEventListener('change', checkStandalone);
+    }
+
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('pwa-install-available', handleGlobalPromptReady);
+      window.removeEventListener('pwa-app-installed', handleAppInstalled);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+      if (displayQuery.removeEventListener) {
+        displayQuery.removeEventListener('change', checkStandalone);
+      }
     };
   }, []);
 
@@ -138,36 +170,35 @@ export default function ExpertPushNotificationCard() {
     }
   };
 
-  // Handle Test Notification
-  const handleSendTest = async () => {
-    setTestSending(true);
-    setStatusMessage({ type: '', text: '' });
-    try {
-      const res = await triggerTestPushNotification();
-      setStatusMessage({
-        type: 'success',
-        text: 'Test notification dispatched! Check your device notification tray or lock screen.'
-      });
-    } catch (err) {
-      setStatusMessage({
-        type: 'error',
-        text: err.response?.data?.message || err.message || 'Failed to send test push notification.'
-      });
-    } finally {
-      setTestSending(false);
-    }
-  };
-
   // Handle Install PWA
   const handleInstallPWA = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsStandalone(true);
-      setDeferredPrompt(null);
-      setStatusMessage({ type: 'success', text: 'ExpertHub app successfully installed to your device!' });
+    const promptEvent = deferredPrompt || window.__pwaInstallPrompt;
+    if (promptEvent) {
+      try {
+        promptEvent.prompt();
+        const { outcome } = await promptEvent.userChoice;
+        window.__pwaInstallPrompt = null;
+        setDeferredPrompt(null);
+        if (outcome === 'accepted') {
+          setIsStandalone(true);
+          setStatusMessage({ type: 'success', text: 'ExpertHub app successfully installed to your device!' });
+        }
+      } catch (err) {
+        setStatusMessage({
+          type: 'info',
+          text: 'Browser menu (⋮) me jaakar "Install App" ya "Add to Home Screen" par tap karein.'
+        });
+      }
+      return;
     }
+
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    setStatusMessage({
+      type: 'info',
+      text: isIOS
+        ? 'Safari me Share button (↑) dabakar "Add to Home Screen" par tap karein — app mode chalu ho jaayega.'
+        : 'Address bar ke Install icon (⊕) ya Browser Menu (⋮) → "Install app / Add to Home screen" se install karein (ya agar app pehle se installed hai toh app icon se open karein).'
+    });
   };
 
   if (!supported) {
@@ -368,45 +399,45 @@ export default function ExpertPushNotificationCard() {
 
         </div>
 
-        {/* PWA App Status & Test Trigger Bar */}
+        {/* PWA App Status Bar */}
         <div className="pt-4 border-t border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Smartphone size={18} className="text-slate-400 dark:text-slate-500 shrink-0" />
-            <div className="text-xs">
-              <span className="font-bold text-slate-700 dark:text-slate-300">Installed App Status: </span>
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              isStandalone
+                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+            }`}>
+              <Smartphone size={16} />
+            </div>
+            <div className="text-xs flex items-center gap-2 flex-wrap">
+              <span className="font-bold text-slate-700 dark:text-slate-300">Installed App Status:</span>
               {isStandalone ? (
-                <span className="text-green-600 dark:text-green-400 font-bold">Standalone PWA Active</span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800">
+                  <CheckCircle2 size={12} /> Standalone App Active
+                </span>
               ) : (
-                <span className="text-slate-500 dark:text-slate-400">Browser Tab Mode</span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-600">
+                  <span>Browser Tab Mode</span>
+                  {deferredPrompt && (
+                    <span className="text-amber-600 dark:text-amber-400 font-bold">• Ready to Install</span>
+                  )}
+                </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Install App Button (if eligible) */}
-            {deferredPrompt && !isStandalone && (
+          {!isStandalone && (
+            <div className="flex items-center gap-2.5 flex-wrap">
               <button
                 type="button"
                 onClick={handleInstallPWA}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 hover:opacity-90 transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
               >
-                <Download size={13} />
-                <span>Add App to Home Screen</span>
+                <Download size={14} />
+                <span>{deferredPrompt ? 'Install App Now' : 'Add App to Home Screen'}</span>
               </button>
-            )}
-
-            {/* Test Notification Button */}
-            <button
-              type="button"
-              onClick={handleSendTest}
-              disabled={!isSubscribed || testSending}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-40"
-              title={isSubscribed ? 'Send a test push alert to verify notification sound and vibration' : 'Enable notifications first'}
-            >
-              {testSending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
-              <span>{testSending ? 'Sending...' : 'Test Push Notification'}</span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
