@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { createSocket } from '../utils/socket';
 import { useAuth } from '../context/AuthContext';
+import { useChatNotifications } from '../context/ChatNotificationContext';
 import UserLayout from '../components/UserLayout';
 import ReviewForm from '../components/ReviewForm';
 import ReportModal from '../components/ReportModal';
@@ -28,7 +29,14 @@ import {
 
 function Messages() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
+  const {
+    unreadByConversation,
+    setOpenConversationId,
+    markConversationRead,
+    refreshUnreadSummary,
+  } = useChatNotifications();
   const [conversations, setConversations] = useState([]);
   const [activeConversation, setActiveConversation] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -57,8 +65,18 @@ function Messages() {
 
   const isEndingRef = useRef(false);
   const chatStartedRef = useRef(false);
+  const activeConversationRef = useRef(null);
+  const activeConsultationRef = useRef(null);
   const messagesEndRef = useRef(null);
   const moreMenuRef = useRef(null);
+
+  useEffect(() => {
+    activeConversationRef.current = activeConversation;
+  }, [activeConversation]);
+
+  useEffect(() => {
+    activeConsultationRef.current = activeConsultation;
+  }, [activeConsultation]);
 
   // Close more menu when clicking outside
   useEffect(() => {
@@ -82,8 +100,24 @@ function Messages() {
       const res = await axios.get(getApiUrl('/messages/conversations'), {
         headers: { Authorization: `Bearer ${token}` }
       });
-      setConversations(res.data);
-      return res.data;
+      const convList = Array.isArray(res.data) ? res.data : [];
+      setConversations(convList);
+
+      const params = new URLSearchParams(location.search);
+      const targetConvId = params.get('conversationId');
+      const targetPartnerId = params.get('user') || params.get('expert') || params.get('expertId');
+      if (targetConvId) {
+        const matched = convList.find((c) => String(c._id) === String(targetConvId));
+        if (matched) setActiveConversation(matched);
+      } else if (targetPartnerId) {
+        const matched = convList.find((c) => {
+          const other = getOtherParticipant(c);
+          return other && String(other._id) === String(targetPartnerId);
+        });
+        if (matched) setActiveConversation(matched);
+      }
+
+      return convList;
     } catch (error) {
       console.error('Error fetching conversations:', error);
     }
@@ -98,6 +132,12 @@ function Messages() {
         headers: { Authorization: `Bearer ${token}` }
       });
       setMessages(res.data);
+      setConversations((prev) => prev.map((c) => (
+        String(c._id) === String(targetId)
+          ? { ...c, unreadCount: 0, unreadCounts: { ...(c.unreadCounts || {}), [user?._id]: 0 } }
+          : c
+      )));
+      refreshUnreadSummary();
       if (socket) {
         socket.emit('join_conversation', targetId);
       }
@@ -113,7 +153,12 @@ function Messages() {
       const res = await axios.get(getApiUrl(`/bookings/active-chat/${otherUserId}`), {
         headers: { Authorization: `Bearer ${token}` }
       });
-      const consult = res.data;
+      const consult = res.data && res.data._id ? res.data : null;
+      if (!consult) {
+        setActiveConsultation(null);
+        setChatStarted(false);
+        return;
+      }
       setActiveConsultation(consult);
       
       // Check if expert has already replied
@@ -168,21 +213,98 @@ function Messages() {
     });
 
     newSocket.on('receive_message', (msg) => {
-      setMessages(prev => {
-        if (prev.find(m => m._id === msg._id)) return prev;
-        if (msg.sender !== user._id) {
-          setLastMessageTime(Date.now());
+      const msgConvId = String(msg.conversationId || msg.conversation || '');
+      const currentOpenId = activeConversationRef.current?._id ? String(activeConversationRef.current._id) : null;
+      const isCurrentChat = Boolean(currentOpenId && msgConvId === currentOpenId);
+      const isMine = String(msg.sender?._id || msg.sender) === String(user._id);
+
+      if (isCurrentChat) {
+        setMessages(prev => {
+          if (prev.find(m => m._id === msg._id)) return prev;
+          if (!isMine) {
+            setLastMessageTime(Date.now());
+            markConversationRead(msgConvId);
+          }
+          return [...prev, msg];
+        });
+
+        const currentConsult = activeConsultationRef.current;
+        if (msg.senderModel === 'Expert' || (currentConsult?.expert && (msg.sender === currentConsult.expert || msg.sender?._id === currentConsult.expert))) {
+          setChatStarted(true);
+          setActiveConsultation(prev => prev ? { ...prev, chatStarted: true, chatStartedAt: prev.chatStartedAt || new Date() } : prev);
         }
-        return [...prev, msg];
-      });
-      // If message is from expert, expert has responded!
-      if (msg.senderModel === 'Expert' || (activeConsultation?.expert && (msg.sender === activeConsultation.expert || msg.sender?._id === activeConsultation.expert))) {
-        setChatStarted(true);
-        setActiveConsultation(prev => prev ? { ...prev, chatStarted: true, chatStartedAt: prev.chatStartedAt || new Date() } : prev);
       }
+
+      setConversations(prev => {
+        const exists = prev.some(c => String(c._id) === msgConvId);
+        if (!exists) {
+          fetchConversations();
+          return prev;
+        }
+        const updated = prev.map(conv => {
+          if (String(conv._id) === msgConvId) {
+            const nextUnread = (!isCurrentChat && !isMine)
+              ? Number(conv.unreadCount ?? conv.unreadCounts?.[user._id] ?? 0) + 1
+              : 0;
+            return {
+              ...conv,
+              lastMessage: msg.text || conv.lastMessage,
+              lastMessageAt: msg.createdAt || new Date().toISOString(),
+              unreadCount: nextUnread,
+              unreadCounts: { ...(conv.unreadCounts || {}), [user._id]: nextUnread },
+            };
+          }
+          return conv;
+        });
+        return [...updated].sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
+      });
+    });
+
+    newSocket.on('incoming_chat_message', (payload) => {
+      const msg = payload?.message;
+      const msgConvId = String(payload?.conversationId || msg?.conversationId || '');
+      if (!msgConvId) return;
+      const currentOpenId = activeConversationRef.current?._id ? String(activeConversationRef.current._id) : null;
+      const isCurrentChat = Boolean(currentOpenId && msgConvId === currentOpenId);
+
+      setConversations(prev => {
+        const exists = prev.some(c => String(c._id) === msgConvId);
+        if (!exists) {
+          fetchConversations();
+          return prev;
+        }
+        const updated = prev.map(conv => {
+          if (String(conv._id) === msgConvId) {
+            const nextUnread = isCurrentChat ? 0 : (Number(payload.unreadCount) || 1);
+            return {
+              ...conv,
+              lastMessage: msg?.text || conv.lastMessage,
+              lastMessageAt: msg?.createdAt || new Date().toISOString(),
+              unreadCount: nextUnread,
+              unreadCounts: { ...(conv.unreadCounts || {}), [user._id]: nextUnread },
+            };
+          }
+          return conv;
+        });
+        return [...updated].sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
+      });
+    });
+
+    newSocket.on('chat_unread_updated', (payload) => {
+      if (!payload?.conversationId) return;
+      const cid = String(payload.conversationId);
       setConversations(prev => prev.map(conv => {
-        if (conv._id === msg.conversationId || conv._id === msg.conversation) {
-          return { ...conv, lastMessage: msg.text, lastMessageAt: msg.createdAt };
+        if (String(conv._id) === cid) {
+          const nextUnread = typeof payload.unreadCount === 'number'
+            ? payload.unreadCount
+            : (conv.unreadCount ?? conv.unreadCounts?.[user._id] ?? 0);
+          return {
+            ...conv,
+            lastMessage: payload.lastMessage !== undefined ? payload.lastMessage : conv.lastMessage,
+            lastMessageAt: payload.lastMessageAt || conv.lastMessageAt,
+            unreadCount: nextUnread,
+            unreadCounts: { ...(conv.unreadCounts || {}), [user._id]: nextUnread },
+          };
         }
         return conv;
       }));
@@ -260,33 +382,41 @@ function Messages() {
     });
 
     newSocket.on('conversation_cleared', ({ conversationId }) => {
-      if (activeConversation?._id === conversationId) {
+      if (activeConversationRef.current?._id === conversationId) {
         setMessages([]);
       }
-      setConversations(prev => prev.map(c => c._id === conversationId ? { ...c, lastMessage: '', lastMessageAt: null } : c));
+      setConversations(prev => prev.map(c => c._id === conversationId ? { ...c, lastMessage: '', lastMessageAt: null, unreadCount: 0 } : c));
     });
 
     newSocket.on('conversation_deleted', ({ conversationId }) => {
       setConversations(prev => prev.filter(c => c._id !== conversationId));
-      if (activeConversation?._id === conversationId) {
+      if (activeConversationRef.current?._id === conversationId) {
         setActiveConversation(null);
         setMessages([]);
       }
     });
 
-    return () => newSocket.close();
-  }, [user?._id, activeConversation]);
+    return () => {
+      setOpenConversationId(null);
+      newSocket.close();
+    };
+  }, [user?._id]);
 
-  // Fetch conversations on load
+  // Fetch conversations on load / query change
   useEffect(() => {
     fetchConversations();
-  }, []);
+  }, [location.search]);
 
   // Fetch messages and active consultation when a conversation is selected
   useEffect(() => {
-    if (!activeConversation) return;
+    if (!activeConversation) {
+      setOpenConversationId(null);
+      return;
+    }
 
-    fetchMessages(activeConversation._id);
+    const activeId = activeConversation._id;
+    setOpenConversationId(activeId);
+    fetchMessages(activeId);
     setSelectionMode(false);
     setSelectedMsgIds([]);
     
@@ -294,7 +424,13 @@ function Messages() {
     if (otherUser) {
       fetchActiveChatConsultation(otherUser._id);
     }
-  }, [activeConversation, socket]);
+
+    return () => {
+      if (socket && activeId) {
+        socket.emit('leave_conversation', activeId);
+      }
+    };
+  }, [activeConversation?._id, socket]);
 
   const isExpert = user?.role === 'EXPERT';
   const isFreeConsultation = Boolean(activeConsultation?.isFree);
@@ -609,7 +745,7 @@ function Messages() {
 
   return (
     <UserLayout hideTitleOnMobile={!!activeConversation}>
-      <div className="bg-white rounded-2xl md:rounded-3xl shadow-xs border border-slate-200/90 overflow-hidden flex h-[calc(100vh-175px)] md:h-[calc(100vh-180px)] min-h-[460px] relative w-full">
+      <div className="bg-white rounded-2xl md:rounded-3xl shadow-xs border border-slate-200/90 overflow-hidden flex h-[calc(100dvh-155px)] md:h-[calc(100vh-180px)] min-h-[420px] relative w-full max-w-full">
         
         {/* Conversations Sidebar (Full width on mobile when no chat open, hidden when chat open) */}
         <div className={`w-full md:w-80 lg:w-[320px] border-r border-slate-150 flex-col bg-white shrink-0 h-full ${activeConversation ? 'hidden md:flex' : 'flex'}`}>
@@ -639,13 +775,21 @@ function Messages() {
                 {filteredConversations.map(conv => {
                   const other = getOtherParticipant(conv);
                   const isSelected = activeConversation?._id === conv._id;
+                  const unread = isSelected
+                    ? 0
+                    : Number(
+                        unreadByConversation[conv._id] ??
+                        conv.unreadCount ??
+                        conv.unreadCounts?.[user?._id] ??
+                        0
+                      );
                   
                   return (
                     <div 
                       key={conv._id}
                       onClick={() => setActiveConversation(conv)}
                       className={`p-3.5 sm:p-4 flex items-center gap-3 cursor-pointer transition-colors ${
-                        isSelected ? 'bg-slate-50' : 'hover:bg-slate-50/60'
+                        isSelected ? 'bg-slate-50' : (unread > 0 ? 'bg-emerald-50/40 hover:bg-emerald-50/70' : 'hover:bg-slate-50/60')
                       }`}
                     >
                       <div className="relative shrink-0">
@@ -672,23 +816,31 @@ function Messages() {
                         </div>
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="flex justify-between items-center mb-0.5">
+                        <div className="flex justify-between items-center gap-2 mb-0.5">
                           <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">
                             {other?.name || 'Expert User'}
                           </h4>
-                          <span className="text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full font-semibold border border-emerald-100 shrink-0">
-                            Online
-                          </span>
+                          {conv.lastMessageAt ? (
+                            <span className={`text-[10px] shrink-0 font-semibold ${unread > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                              {new Date(conv.lastMessageAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full font-semibold border border-emerald-100 shrink-0">
+                              Online
+                            </span>
+                          )}
                         </div>
-                        <p className={`text-xs truncate ${conv.unreadCounts && conv.unreadCounts[user?._id] ? 'font-bold text-slate-900' : 'text-slate-400'}`}>
-                          {conv.lastMessage || 'Start the conversation'}
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className={`text-xs truncate ${unread > 0 ? 'font-bold text-slate-900' : 'text-slate-400'}`}>
+                            {conv.lastMessage || 'Start the conversation'}
+                          </p>
+                          {unread > 0 && (
+                            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-xs">
+                              {unread > 99 ? '99+' : unread}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      {conv.unreadCounts && conv.unreadCounts[user?._id] > 0 && (
-                        <div className="w-5 h-5 rounded-full bg-[#F5B52E] flex items-center justify-center text-[10px] font-bold text-slate-900 shrink-0">
-                          {conv.unreadCounts[user?._id]}
-                        </div>
-                      )}
                     </div>
                   );
                 })}
@@ -701,7 +853,7 @@ function Messages() {
         {activeConversation ? (
           <div className="flex-1 flex flex-col bg-white w-full h-full min-w-0">
             {/* Chat Header */}
-            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex justify-between items-center bg-white z-10 gap-2 shrink-0">
+            <div className="px-3 sm:px-6 py-3 sm:py-3.5 border-b border-slate-100 flex justify-between items-center bg-white z-10 gap-2 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 {/* Mobile Back Button */}
                 <button 

@@ -4,6 +4,8 @@ import { AuthProvider } from './context/AuthContext';
 import { PlatformSettingsProvider, usePlatformSettings } from './context/PlatformSettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { CallProvider, useCall } from './context/CallContext';
+import { ChatNotificationProvider } from './context/ChatNotificationContext';
+import FloatingMessagePopup from './components/FloatingMessagePopup';
 import ProtectedRoute from './components/ProtectedRoute';
 import GuestRoute from './components/GuestRoute';
 import ScrollToTop from './components/ScrollToTop';
@@ -176,13 +178,15 @@ function App() {
       <PlatformSettingsProvider>
         <Router>
           <CallProvider>
-            <CartProvider>
-              <ThemeProvider>
-                <ScrollToTop />
-                <PlatformHeaderManager />
-                <IncomingConsultationAlert />
-                <AccountModerationModal />
-                <GlobalActiveCallOverlay />
+            <ChatNotificationProvider>
+              <CartProvider>
+                <ThemeProvider>
+                  <ScrollToTop />
+                  <PlatformHeaderManager />
+                  <IncomingConsultationAlert />
+                  <FloatingMessagePopup />
+                  <AccountModerationModal />
+                  <GlobalActiveCallOverlay />
                 <ErrorBoundary>
                   <Suspense fallback={<RouteFallback />}>
                   <Routes>
@@ -286,6 +290,7 @@ function App() {
               <BottomNav />
             </ThemeProvider>
           </CartProvider>
+          </ChatNotificationProvider>
         </CallProvider>
       </Router>
       </PlatformSettingsProvider>

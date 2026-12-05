@@ -769,7 +769,7 @@ router.get('/active-chat/:partnerId', protect, async (req, res) => {
 
     const consultation = await Consultation.findOne(query).sort({ startTime: -1 });
     if (!consultation) {
-      return res.status(404).json({ message: 'No active chat consultation found' });
+      return res.status(200).json(null);
     }
 
     // If chat has not officially started, check if expert has already sent a reply!

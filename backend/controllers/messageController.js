@@ -3,20 +3,77 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const Expert = require('../models/Expert'); // Assuming this exists
 const { isSelfExpertBooking } = require('../utils/selfConsultationGuard');
+const {
+  getUnreadCountsMapForUser,
+  getUserUnreadSummary,
+  markConversationAsRead,
+  persistAndDispatchChatMessage,
+} = require('../utils/chatMessageHelper');
 
-// Get all conversations for a user
+// Get all conversations for a user (with live unread counts per conversation)
 exports.getConversations = async (req, res) => {
   try {
     const userId = req.user._id;
+    const userIdStr = userId.toString();
     const conversations = await Conversation.find({
       'participants.participantId': userId
     })
       .populate('participants.participantId', 'name profileImage')
-      .sort({ lastMessageAt: -1 });
+      .sort({ lastMessageAt: -1 })
+      .lean();
 
-    res.json(conversations);
+    const convIds = conversations.map((c) => c._id);
+    const { byConversation } = await getUnreadCountsMapForUser(userId, convIds);
+
+    const enriched = conversations.map((conv) => {
+      const convIdStr = conv._id.toString();
+      const unreadCount = byConversation[convIdStr] || 0;
+      return {
+        ...conv,
+        unreadCount,
+        unreadCounts: {
+          ...(conv.unreadCounts || {}),
+          [userIdStr]: unreadCount,
+        },
+      };
+    });
+
+    res.json(enriched);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching conversations', error: error.message });
+  }
+};
+
+// Get global unread summary for navbar/sidebar badges & WhatsApp-style popups
+exports.getUnreadSummary = async (req, res) => {
+  try {
+    const summary = await getUserUnreadSummary(req.user._id);
+    res.json(summary);
+  } catch (error) {
+    res.status(500).json({ message: 'Error fetching unread summary', error: error.message });
+  }
+};
+
+// Explicitly mark all messages in a conversation as read
+exports.markConversationRead = async (req, res) => {
+  try {
+    const { conversationId } = req.params;
+    const conversation = await Conversation.findOne({
+      _id: conversationId,
+      'participants.participantId': req.user._id
+    });
+    if (!conversation) {
+      return res.status(403).json({ message: 'Not authorized for this conversation' });
+    }
+    const io = req.app.get('io');
+    const result = await markConversationAsRead({
+      conversationId,
+      readerId: req.user._id,
+      io,
+    });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(500).json({ message: 'Error marking conversation read', error: error.message });
   }
 };
 
@@ -37,21 +94,13 @@ exports.getMessages = async (req, res) => {
 
     const messages = await Message.find({ conversationId }).sort({ createdAt: 1 });
 
-    // Mark messages as read
-    const result = await Message.updateMany(
-      { conversationId, sender: { $ne: req.user._id }, status: { $ne: 'READ' } },
-      { $set: { status: 'READ' } }
-    );
-
-    if (result.modifiedCount > 0) {
-      const io = req.app.get('io');
-      if (io) {
-        io.to(`conversation_${conversationId}`).emit('messages_read', {
-          conversationId,
-          readBy: req.user._id
-        });
-      }
-    }
+    // Mark incoming messages as read & emit updated unread counts
+    const io = req.app.get('io');
+    await markConversationAsRead({
+      conversationId,
+      readerId: req.user._id,
+      io,
+    });
 
     res.json(messages);
   } catch (error) {
@@ -184,20 +233,16 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
-    const message = new Message({
-      conversationId: conversationId,
-      sender: senderId,
-      senderModel: senderModel,
+    const io = req.app.get('io');
+    const { message } = await persistAndDispatchChatMessage({
+      io,
+      conversation,
+      senderId,
+      senderModel,
+      text: messageContent,
+      fileUrl: null,
       messageType: messageType || 'text',
-      text,
-      fileUrl
     });
-
-    await message.save();
-
-    conversation.lastMessage = text || 'File attached';
-    conversation.lastMessageAt = Date.now();
-    await conversation.save();
 
     res.status(201).json(message);
   } catch (error) {

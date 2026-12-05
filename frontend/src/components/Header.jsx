@@ -7,10 +7,12 @@ import LogoutModal from './LogoutModal';
 import { getApiUrl } from '../utils/apiConfig';
 import ThemeToggle from './ThemeToggle';
 import { useCart } from '../context/CartContext';
+import { useChatNotifications } from '../context/ChatNotificationContext';
 
 function Header() {
   const { auth, logout } = useAuth();
   const { totalItems } = useCart();
+  const { totalUnread } = useChatNotifications();
   const { platformName, platformLogo, supportEmail, contactPhone } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
@@ -257,6 +259,22 @@ function Header() {
           ) : (
              <div className="flex items-center gap-2 xl:gap-3 shrink-0 relative" ref={dropdownRef}>
 
+               {/* Messages with Unread Badge */}
+               {['USER', 'EXPERT'].includes(auth.user?.role) && (
+                 <Link
+                   to={auth.user?.role === 'EXPERT' ? '/expert/messages' : '/messages'}
+                   className="shrink-0 relative p-2 rounded-full hover:bg-surface-muted text-on-surface hover:text-emerald-600 transition-colors flex items-center justify-center"
+                   title={totalUnread > 0 ? `${totalUnread} unread messages` : 'Messages'}
+                 >
+                   <span className="material-symbols-outlined text-[22px]">chat</span>
+                   {totalUnread > 0 && (
+                     <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-emerald-600 text-white rounded-full text-[10px] font-bold flex items-center justify-center shadow">
+                       {totalUnread > 99 ? '99+' : totalUnread}
+                     </span>
+                   )}
+                 </Link>
+               )}
+
                {/* Marketplace Cart */}
                <Link
                  to="/marketplace/cart"
@@ -387,6 +405,21 @@ function Header() {
             )}
           </Link>
           
+          {auth.token && ['USER', 'EXPERT'].includes(auth.user?.role) && (
+            <Link
+              to={auth.user?.role === 'EXPERT' ? '/expert/messages' : '/messages'}
+              className="shrink-0 relative p-1.5 rounded-full text-on-surface hover:text-emerald-600 transition-colors flex items-center justify-center"
+              title={totalUnread > 0 ? `${totalUnread} unread messages` : 'Messages'}
+            >
+              <span className="material-symbols-outlined text-[22px]">chat</span>
+              {totalUnread > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-emerald-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center">
+                  {totalUnread > 99 ? '99+' : totalUnread}
+                </span>
+              )}
+            </Link>
+          )}
+
           {auth.token && (
             <div className="shrink-0">
               <NotificationDropdown 

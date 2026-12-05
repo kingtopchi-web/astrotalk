@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { usePlatformSettings } from '../context/PlatformSettingsContext';
+import { useChatNotifications } from '../context/ChatNotificationContext';
 import {
   LayoutDashboard,
   Compass,
@@ -24,6 +25,7 @@ import LogoutModal from './LogoutModal';
 
 const UserLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = false }) => {
   const { user, logout } = useAuth();
+  const { totalUnread } = useChatNotifications();
   const { platformName, platformLogo, supportEmail, contactPhone, address } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
@@ -61,7 +63,7 @@ const UserLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = f
     { name: 'Dashboard', path: '/dashboard', icon: <LayoutDashboard size={20} /> },
     { name: 'Find Experts', path: '/experts', icon: <Compass size={20} /> },
     { name: 'My Appointments', path: '/bookings', icon: <MessageSquare size={20} /> },
-    { name: 'Messages', path: '/messages', icon: <MessageSquare size={20} /> },
+    { name: 'Messages', path: '/messages', icon: <MessageSquare size={20} />, badge: totalUnread > 0 ? (totalUnread > 99 ? '99+' : totalUnread) : null },
     { name: 'Wallet', path: '/wallet', icon: <CreditCard size={20} /> },
     { name: 'Profile', path: '/profile', icon: <User size={20} /> },
     { name: 'Settings', path: '/settings', icon: <Settings size={20} /> },

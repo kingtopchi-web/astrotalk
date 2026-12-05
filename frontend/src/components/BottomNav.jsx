@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { usePlatformSettings } from '../context/PlatformSettingsContext';
+import { useChatNotifications } from '../context/ChatNotificationContext';
 import { ThemeToggle } from './ThemeToggle';
 import { getApiUrl } from '../utils/apiConfig';
 
@@ -10,6 +11,7 @@ function BottomNav() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, auth, logout } = useAuth();
+  const { totalUnread } = useChatNotifications();
   const { platformName, enableMarketplace } = usePlatformSettings();
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [walletBalance, setWalletBalance] = useState(null);
@@ -290,7 +292,14 @@ function BottomNav() {
                       <span className="material-symbols-outlined text-[20px] text-primary">chat</span>
                       <span className="text-sm font-semibold text-on-surface">Messages</span>
                     </div>
-                    <span className="material-symbols-outlined text-[18px] text-on-surface-variant">chevron_right</span>
+                    <div className="flex items-center gap-2">
+                      {totalUnread > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                          {totalUnread > 99 ? '99+' : totalUnread}
+                        </span>
+                      )}
+                      <span className="material-symbols-outlined text-[18px] text-on-surface-variant">chevron_right</span>
+                    </div>
                   </button>
 
                   <button
@@ -393,6 +402,25 @@ function BottomNav() {
                           <span className="text-sm font-semibold text-on-surface">My Dashboard</span>
                         </div>
                         <span className="material-symbols-outlined text-[18px] text-on-surface-variant">chevron_right</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleLinkClick('/messages')}
+                        className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="material-symbols-outlined text-[20px] text-primary">chat</span>
+                          <span className="text-sm font-semibold text-on-surface">Messages</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {totalUnread > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                              {totalUnread > 99 ? '99+' : totalUnread}
+                            </span>
+                          )}
+                          <span className="material-symbols-outlined text-[18px] text-on-surface-variant">chevron_right</span>
+                        </div>
                       </button>
 
                       <button
@@ -573,11 +601,16 @@ function BottomNav() {
               <button
                 type="button"
                 onClick={() => setIsAccountOpen(true)}
-                className={`flex flex-col items-center justify-center min-w-[56px] h-12 transition-all gap-0.5 cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center min-w-[56px] h-12 transition-all gap-0.5 cursor-pointer ${
                   isAccountOpen ? 'text-primary font-bold' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <span className="material-symbols-outlined text-[22px]">manage_accounts</span>
+                {totalUnread > 0 && (
+                  <span className="absolute top-0.5 right-2 min-w-[16px] h-[16px] px-1 bg-emerald-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center">
+                    {totalUnread > 99 ? '99+' : totalUnread}
+                  </span>
+                )}
                 <span className="text-[11px] font-medium">Account</span>
               </button>
             </>
@@ -619,11 +652,16 @@ function BottomNav() {
               <button
                 type="button"
                 onClick={() => setIsAccountOpen(true)}
-                className={`flex flex-col items-center justify-center min-w-[56px] h-12 transition-all gap-0.5 cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center min-w-[56px] h-12 transition-all gap-0.5 cursor-pointer ${
                   isAccountOpen ? 'text-primary font-bold' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <span className="material-symbols-outlined text-[22px]">manage_accounts</span>
+                {totalUnread > 0 && (
+                  <span className="absolute top-0.5 right-2 min-w-[16px] h-[16px] px-1 bg-emerald-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center">
+                    {totalUnread > 99 ? '99+' : totalUnread}
+                  </span>
+                )}
                 <span className="text-[11px] font-medium">Account</span>
               </button>
             </>
@@ -677,11 +715,16 @@ function BottomNav() {
               <button
                 type="button"
                 onClick={() => setIsAccountOpen(true)}
-                className={`flex flex-col items-center justify-center min-w-[56px] h-12 transition-all gap-0.5 cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center min-w-[56px] h-12 transition-all gap-0.5 cursor-pointer ${
                   isAccountOpen ? 'text-primary font-bold' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <span className="material-symbols-outlined text-[22px]">manage_accounts</span>
+                {totalUnread > 0 && (
+                  <span className="absolute top-0.5 right-2 min-w-[16px] h-[16px] px-1 bg-emerald-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center">
+                    {totalUnread > 99 ? '99+' : totalUnread}
+                  </span>
+                )}
                 <span className="text-[11px] font-medium">Account</span>
               </button>
             </>

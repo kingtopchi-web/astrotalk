@@ -428,6 +428,12 @@ io.on('connection', (socket) => {
     console.log(`Socket ${socket.id} joined conversation_${conversationId}`);
   });
 
+  socket.on('leave_conversation', (conversationId) => {
+    if (!conversationId) return;
+    socket.leave(`conversation_${conversationId}`);
+    console.log(`Socket ${socket.id} left conversation_${conversationId}`);
+  });
+
   // Handle incoming message
   socket.on('send_message', async (data) => {
     // data = { conversationId, senderId, senderModel, text, fileUrl }
@@ -500,36 +506,11 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const Message = require('./models/Message');
       const Conversation = require('./models/Conversation');
-      
+      const { persistAndDispatchChatMessage } = require('./utils/chatMessageHelper');
+
       const conversation = await Conversation.findById(data.conversationId);
       if (!conversation) return;
-
-      let status = 'SENT';
-      
-      // Find recipient
-      const recipient = conversation.participants.find(p => p.participantId.toString() !== data.senderId);
-      if (recipient) {
-        const recipientId = recipient.participantId.toString();
-        
-        // Get all socket IDs for recipient
-        const recipientSockets = io.sockets.adapter.rooms.get(`user_${recipientId}`);
-        if (recipientSockets && recipientSockets.size > 0) {
-          status = 'DELIVERED'; // At least they are online
-          
-          // Check if any of these sockets are also in the conversation room
-          const conversationSockets = io.sockets.adapter.rooms.get(`conversation_${data.conversationId}`);
-          if (conversationSockets) {
-            for (const socketId of recipientSockets) {
-              if (conversationSockets.has(socketId)) {
-                status = 'READ';
-                break;
-              }
-            }
-          }
-        }
-      }
 
       const Consultation = require('./models/Consultation');
       
@@ -612,43 +593,15 @@ io.on('connection', (socket) => {
         }
       }
 
-      const message = new Message({
-        conversationId: data.conversationId,
-        sender: data.senderId,
+      await persistAndDispatchChatMessage({
+        io,
+        conversation,
+        senderId: data.senderId,
         senderModel: data.senderModel || 'User',
         text: data.text,
         fileUrl: data.fileUrl,
         messageType: data.fileUrl ? 'file' : 'text',
-        status: status
       });
-      await message.save();
-
-      await Conversation.findByIdAndUpdate(data.conversationId, {
-        lastMessage: data.text || 'File attached',
-        lastMessageAt: Date.now()
-      });
-
-      // Broadcast to everyone in the conversation room
-      io.to(`conversation_${data.conversationId}`).emit('receive_message', message);
-
-      // Create dynamic notification for recipient
-      if (recipient) {
-        const { sendNotification } = require('./utils/notificationDispatcher');
-        const isFromExpert = data.senderModel === 'Expert';
-        const senderName = isFromExpert ? 'Your expert' : 'A user';
-        
-        await sendNotification({
-          recipient: recipient.participantId,
-          recipientRole: recipient.participantModel === 'Expert' ? 'EXPERT' : 'USER',
-          recipientModel: recipient.participantModel || 'User',
-          title: isFromExpert ? 'New Chat Message' : 'New Message from Client',
-          message: `${senderName} has sent you a message: "${data.text ? (data.text.slice(0, 50) + (data.text.length > 50 ? '...' : '')) : 'File attached'}"`,
-          actionText: 'Open chat',
-          link: recipient.participantModel === 'Expert' ? '/expert/messages' : '/messages',
-          type: 'chat_message',
-          badge: 'New'
-        }, io);
-      }
     } catch (err) {
       console.error('Socket message error', err);
     }

@@ -3,6 +3,7 @@ import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { getApiUrl } from '../utils/apiConfig';
 import { usePlatformSettings } from '../context/PlatformSettingsContext';
+import { useChatNotifications } from '../context/ChatNotificationContext';
 import { 
   LayoutDashboard, 
   MessageSquare, 
@@ -35,6 +36,7 @@ import ExpertSearchBar from '../components/ExpertSearchBar';
 
 const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = false }) => {
   const { platformName, platformLogo, supportEmail, contactPhone, address } = usePlatformSettings();
+  const { totalUnread } = useChatNotifications();
   const [expert, setExpert] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -169,7 +171,7 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
     { name: 'Services & Pricing', path: '/expert/services', icon: <Briefcase size={20} /> },
     { name: 'Consultations', path: '/expert/consultations', icon: <CalendarDays size={20} /> },
     { name: 'Schedule', path: '/expert/schedule', icon: <Clock size={20} /> },
-    { name: 'Messages', path: '/expert/messages', icon: <MessageSquare size={20} /> },
+    { name: 'Messages', path: '/expert/messages', icon: <MessageSquare size={20} />, badge: totalUnread > 0 ? (totalUnread > 99 ? '99+' : totalUnread) : null },
     { name: 'Earnings', path: '/expert/earnings', icon: <CreditCard size={20} /> },
     { name: 'Clients', path: '/expert/clients', icon: <Users size={20} /> },
     { name: 'Marketplace Seller Hub', path: '/marketplace/seller', icon: <ShoppingBag size={20} /> },
@@ -208,16 +210,23 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
                 <Link
                   key={item.name}
                   to={item.path}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-semibold ${
+                  className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-semibold ${
                     isActive
                       ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/30'
                       : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  <div className={isActive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}>
-                    {React.cloneElement(item.icon, { size: 18 })}
+                  <div className="flex items-center gap-3">
+                    <div className={isActive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}>
+                      {React.cloneElement(item.icon, { size: 18 })}
+                    </div>
+                    <span>{item.name}</span>
                   </div>
-                  <span>{item.name}</span>
+                  {item.badge && (
+                    <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      {item.badge}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -387,16 +396,23 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
                         key={item.name}
                         to={item.path}
                         onClick={() => setIsSidebarOpen(false)}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-semibold ${
+                        className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-semibold ${
                           isActive
                             ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/30'
                             : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        <div className={isActive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}>
-                          {React.cloneElement(item.icon, { size: 18 })}
+                        <div className="flex items-center gap-3">
+                          <div className={isActive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}>
+                            {React.cloneElement(item.icon, { size: 18 })}
+                          </div>
+                          <span>{item.name}</span>
                         </div>
-                        <span>{item.name}</span>
+                        {item.badge && (
+                          <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            {item.badge}
+                          </span>
+                        )}
                       </Link>
                     );
                   })}
