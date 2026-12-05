@@ -206,6 +206,9 @@ export const getNotificationCategory = (type = '', title = '') => {
 const getStorageKey = (role) => `app_notifications_${role || 'USER'}`;
 const getDeletedKey = (role) => `app_notifications_deleted_${role || 'USER'}`;
 
+// Deduplicate concurrent notification fetches (e.g., Desktop + Mobile NotificationDropdown mounting together)
+const inFlightNotificationFetches = new Map();
+
 export const fetchNotifications = async (role = 'USER') => {
   const token = localStorage.getItem('token');
   const storageKey = getStorageKey(role);
@@ -261,11 +264,22 @@ export const fetchNotifications = async (role = 'USER') => {
   localList = filterByPreferences(localList.filter(n => !deletedIds.includes(n._id)));
 
   if (token) {
+    const cacheKey = `${role || 'USER'}:${token.slice(-16)}`;
     try {
-      const res = await axios.get(getApiUrl('/notifications'), {
-        headers: { Authorization: `Bearer ${token}` },
-        timeout: 4000
-      });
+      let requestPromise = inFlightNotificationFetches.get(cacheKey);
+      if (!requestPromise) {
+        requestPromise = axios
+          .get(getApiUrl('/notifications'), {
+            headers: { Authorization: `Bearer ${token}` },
+            timeout: 15000
+          })
+          .finally(() => {
+            inFlightNotificationFetches.delete(cacheKey);
+          });
+        inFlightNotificationFetches.set(cacheKey, requestPromise);
+      }
+
+      const res = await requestPromise;
 
       if (res.data && res.data.notifications) {
         // Filter out any deleted IDs and disabled preferences
@@ -281,7 +295,7 @@ export const fetchNotifications = async (role = 'USER') => {
         };
       }
     } catch (err) {
-      console.warn('Backend notifications endpoint unreachable, using synced local state:', err.message);
+      console.warn('Backend notifications fetch delayed/unreachable, using cached state:', err.message);
     }
   }
 
@@ -315,7 +329,7 @@ export const markNotificationAsRead = async (id, role = 'USER') => {
     try {
       await axios.patch(getApiUrl(`/notifications/${id}/read`), {}, {
         headers: { Authorization: `Bearer ${token}` },
-        timeout: 4000
+        timeout: 10000
       });
     } catch (err) {
       console.warn('Backend mark read failed, local updated:', err.message);
@@ -461,15 +475,19 @@ export const clearAllNotifications = async (role = 'USER') => {
 export const resolveNotificationTarget = (notif, role = 'USER') => {
   if (!notif) return '';
   let target = (notif.link || '').trim();
+  const notifType = (notif.type || '').toLowerCase();
+  const actionLower = (notif.actionText || '').toLowerCase();
+  const titleLower = (notif.title || '').toLowerCase();
 
   if (!target) {
-    switch (notif.type) {
+    switch (notifType) {
       case 'booking_confirmed':
       case 'expert_ready':
       case 'rate_consultation':
       case 'upcoming_session':
       case 'consultation_request':
       case 'incoming_call':
+      case 'consultation_completed':
         target = role === 'EXPERT' ? '/expert/consultations' : '/bookings';
         break;
       case 'chat_message':
@@ -478,10 +496,34 @@ export const resolveNotificationTarget = (notif, role = 'USER') => {
       case 'wallet_update':
       case 'wallet_recharge':
       case 'wallet_topup':
+        target = role === 'EXPERT' ? '/expert/earnings' : '/wallet';
+        break;
       case 'earnings_update':
       case 'payout_request':
       case 'payout_processed':
-        target = role === 'EXPERT' ? '/expert/earnings' : '/wallet';
+      case 'payout_failed':
+        if (titleLower.includes('seller') || actionLower.includes('confirm') || actionLower.includes('sales')) {
+          target = '/marketplace/seller?tab=earnings';
+        } else {
+          target = role === 'EXPERT' ? '/expert/earnings' : '/marketplace/seller?tab=earnings';
+        }
+        break;
+      case 'bank_verification_request':
+      case 'bank_verified':
+      case 'bank_rejected':
+        target = role === 'EXPERT' ? '/expert/settings' : '/marketplace/seller?tab=earnings';
+        break;
+      case 'document_submitted':
+      case 'document_under_review':
+      case 'document_verified':
+      case 'document_rejected':
+      case 'document_reupload_required':
+        target = '/expert/settings';
+        break;
+      case 'expert_approved':
+      case 'expert_rejected':
+      case 'expert_reapproval':
+        target = '/expert/dashboard';
         break;
       default:
         target = '';
@@ -500,36 +542,71 @@ export const resolveNotificationTarget = (notif, role = 'USER') => {
     target = `/${target}`;
   }
 
+  // Split path & query string so rewrites work cleanly while preserving query params
+  const [rawPath, rawSearch] = target.split('?');
+  let pathname = rawPath.replace(/\/+$/, '') || '/';
+  let search = rawSearch || '';
+
   // Normalize /consultations/:id to /live/:id
-  if (target.startsWith('/consultations/')) {
-    const consultationId = target.replace('/consultations/', '').split('?')[0];
-    target = `/live/${consultationId}?type=video`;
+  if (pathname.startsWith('/consultations/')) {
+    const consultationId = pathname.replace('/consultations/', '');
+    if (consultationId && consultationId !== 'undefined') {
+      return `/live/${consultationId}?type=video`;
+    }
+    pathname = '/bookings';
+  }
+
+  // Normalize legacy seller dashboard links to real route
+  if (pathname === '/seller/dashboard' || pathname === '/sell') {
+    pathname = '/marketplace/seller';
+  }
+
+  // Smart tab routing for /marketplace/seller (supports both new and existing DB notifications)
+  if (pathname === '/marketplace/seller' && !search) {
+    if (
+      ['payout_request', 'payout_processed', 'payout_failed', 'bank_verification_request', 'bank_verified', 'bank_rejected'].includes(notifType) ||
+      actionLower.includes('confirm') ||
+      actionLower.includes('reason') ||
+      actionLower.includes('payout') ||
+      actionLower.includes('bank') ||
+      actionLower.includes('balance') ||
+      actionLower.includes('earnings') ||
+      titleLower.includes('payout') ||
+      titleLower.includes('₹1') ||
+      titleLower.includes('bank')
+    ) {
+      search = 'tab=earnings';
+    } else if (notifType === 'earnings_update' || actionLower.includes('sales') || titleLower.includes('sale')) {
+      search = 'tab=sales';
+    } else {
+      search = 'tab=products';
+    }
   }
 
   // Self-referential notification page links should open the notice/broadcast modal directly
-  if (target === '/notifications' || target === '/expert/notifications') {
+  if (pathname === '/notifications' || pathname === '/expert/notifications') {
     return '';
   }
 
   if (role === 'EXPERT') {
-    if (target === '/bookings' || target === '/booking' || target === '/consultations') target = '/expert/consultations';
-    else if (target === '/dashboard') target = '/expert/dashboard';
-    else if (target === '/wallet') target = '/expert/earnings';
-    else if (target === '/messages') target = '/expert/messages';
-    else if (target === '/profile') target = '/expert/profile';
-    else if (target === '/settings') target = '/expert/settings';
-    else if (target === '/support') target = '/expert/dashboard';
+    if (pathname === '/bookings' || pathname === '/booking' || pathname === '/consultations') pathname = '/expert/consultations';
+    else if (pathname === '/dashboard') pathname = '/expert/dashboard';
+    else if (pathname === '/wallet') pathname = '/expert/earnings';
+    else if (pathname === '/messages') pathname = '/expert/messages';
+    else if (pathname === '/profile') pathname = '/expert/profile';
+    else if (pathname === '/settings') pathname = '/expert/settings';
+    else if (pathname === '/support') pathname = '/expert/dashboard';
   } else {
-    if (target === '/consultations' || target.startsWith('/expert/consultations')) target = '/bookings';
-    else if (target.startsWith('/expert/dashboard')) target = '/dashboard';
-    else if (target.startsWith('/expert/earnings')) target = '/wallet';
-    else if (target.startsWith('/expert/messages')) target = '/messages';
-    else if (target.startsWith('/expert/profile')) target = '/profile';
-    else if (target.startsWith('/expert/settings')) target = '/settings';
-    else if (target.startsWith('/expert/schedule')) target = '/bookings';
+    if (pathname === '/consultations' || pathname.startsWith('/expert/consultations')) pathname = '/bookings';
+    else if (pathname.startsWith('/expert/dashboard')) pathname = '/dashboard';
+    else if (pathname.startsWith('/expert/earnings')) pathname = '/wallet';
+    else if (pathname.startsWith('/expert/messages')) pathname = '/messages';
+    else if (pathname.startsWith('/expert/profile')) pathname = '/profile';
+    else if (pathname.startsWith('/expert/settings')) pathname = '/settings';
+    else if (pathname.startsWith('/expert/schedule')) pathname = '/bookings';
   }
 
-  return target;
+  return search ? `${pathname}?${search}` : pathname;
 };
 
 /**

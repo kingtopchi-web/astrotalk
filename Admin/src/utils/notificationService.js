@@ -145,6 +145,8 @@ const storageKey = 'app_notifications_ADMIN';
 const deletedKey = 'admin_notifications_deleted';
 const isInitializedKey = 'admin_notifs_inited_v3';
 
+let pendingAdminNotificationFetch = null;
+
 export const fetchNotifications = async () => {
   const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
   
@@ -162,8 +164,8 @@ export const fetchNotifications = async () => {
 
   const hasInitialized = localStorage.getItem(isInitializedKey);
 
-  // Re-seed only if initialized key not found
-  if (!hasInitialized) {
+  // Seed demo placeholders only if unauthenticated
+  if (!hasInitialized && !token) {
     localList = getInitialNotificationsByRole();
     localStorage.setItem(storageKey, JSON.stringify(localList));
     localStorage.setItem(isInitializedKey, 'true');
@@ -174,10 +176,18 @@ export const fetchNotifications = async () => {
 
   if (token) {
     try {
-      const res = await axios.get(`${API_BASE}/notifications`, {
-        headers: { Authorization: `Bearer ${token}` },
-        timeout: 4000
-      });
+      if (!pendingAdminNotificationFetch) {
+        pendingAdminNotificationFetch = axios
+          .get(`${API_BASE}/notifications`, {
+            headers: { Authorization: `Bearer ${token}` },
+            timeout: 15000
+          })
+          .finally(() => {
+            pendingAdminNotificationFetch = null;
+          });
+      }
+
+      const res = await pendingAdminNotificationFetch;
 
       if (res.data && res.data.notifications) {
         const filteredFromBackend = filterAdminNotifications(
@@ -199,6 +209,26 @@ export const fetchNotifications = async () => {
     notifications: localList,
     unreadCount
   };
+};
+
+export const prependIncomingNotification = (notif) => {
+  if (!notif || !notif._id) return;
+  let localList = [];
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw) localList = JSON.parse(raw);
+  } catch (e) {}
+
+  const withoutDup = localList.filter(n => n._id !== notif._id);
+  const updated = filterAdminNotifications([notif, ...withoutDup]);
+  localStorage.setItem(storageKey, JSON.stringify(updated));
+
+  window.dispatchEvent(new CustomEvent('notifications-updated', {
+    detail: {
+      unreadCount: updated.filter(n => !n.isRead).length,
+      newNotification: notif
+    }
+  }));
 };
 
 export const markNotificationAsRead = async (id) => {

@@ -197,12 +197,14 @@ function ExpertDashboard() {
             <MessageSquare size={18} />
           </div>
         </div>
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200 shadow-sm flex items-start justify-between">
-          <div>
-            <p className="text-xs font-semibold text-slate-500 mb-0.5">Total Earnings</p>
-            <p className="text-xl sm:text-2xl font-bold text-slate-900">₹{Number(stats.totalEarnings).toFixed(2)}</p>
+        <div className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200 shadow-sm flex items-start justify-between gap-2 min-w-0 overflow-hidden">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-slate-500 mb-0.5 truncate">Total Earnings</p>
+            <p className="text-lg sm:text-xl font-bold text-slate-900 leading-tight break-all">
+              ₹{Number(stats.totalEarnings || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </p>
           </div>
-          <div className="bg-purple-50 p-2.5 rounded-xl text-purple-600">
+          <div className="bg-purple-50 p-2.5 rounded-xl text-purple-600 shrink-0">
             <CreditCard size={18} />
           </div>
         </div>

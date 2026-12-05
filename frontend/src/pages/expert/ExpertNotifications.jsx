@@ -160,6 +160,16 @@ function ExpertNotifications() {
       case 'earnings_update':
       case 'payout_processed':
         return <TrendingUp className="w-6 h-6 text-emerald-500" />;
+      case 'payout_failed':
+      case 'bank_rejected':
+      case 'document_rejected':
+      case 'expert_rejected':
+        return <Bell className="w-6 h-6 text-rose-500" />;
+      case 'payout_request':
+      case 'bank_verified':
+      case 'document_verified':
+      case 'expert_approved':
+        return <Bell className="w-6 h-6 text-emerald-500" />;
       case 'upcoming_session':
         return <Clock className="w-6 h-6 text-cyan-500" />;
       case 'chat_message':

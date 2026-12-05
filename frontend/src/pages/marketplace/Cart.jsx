@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
@@ -19,9 +19,41 @@ export default function Cart() {
   const [paymentMethod, setPaymentMethod] = useState('RAZORPAY'); // 'RAZORPAY' | 'WALLET'
   const [processing, setProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
+  const [liveWalletBalance, setLiveWalletBalance] = useState(auth.user?.walletBalance || 0);
 
-  const walletBalance = auth.user?.walletBalance || 0;
+  const fetchLiveWalletBalance = useCallback(async () => {
+    if (!auth.token) {
+      setLiveWalletBalance(0);
+      return;
+    }
+    try {
+      const res = await axios.get(getApiUrl('/wallet'), {
+        headers: { Authorization: `Bearer ${auth.token}` }
+      });
+      if (res.data && res.data.balance !== undefined) {
+        const bal = Math.max(0, Number(res.data.balance) || 0);
+        setLiveWalletBalance(bal);
+        if (updateUser) {
+          updateUser({ walletBalance: bal });
+        }
+      }
+    } catch (err) {
+      // Keep fallback cached balance if transient network error
+    }
+  }, [auth.token, updateUser]);
+
+  useEffect(() => {
+    fetchLiveWalletBalance();
+  }, [fetchLiveWalletBalance]);
+
+  const walletBalance = Number(liveWalletBalance || 0);
   const hasEnoughWallet = walletBalance >= cart.totalAmount;
+
+  useEffect(() => {
+    if (paymentMethod === 'WALLET' && !hasEnoughWallet) {
+      setPaymentMethod('RAZORPAY');
+    }
+  }, [paymentMethod, hasEnoughWallet]);
 
   const handleCheckout = async () => {
     if (!auth.token) {
@@ -44,14 +76,19 @@ export default function Cart() {
         );
 
         if (res.data?.success) {
+          const nextBal = res.data.newWalletBalance !== undefined
+            ? res.data.newWalletBalance
+            : Math.max(0, walletBalance - cart.totalAmount);
+          setLiveWalletBalance(nextBal);
           // Update local wallet balance
           if (updateUser) {
-            updateUser({ walletBalance: walletBalance - cart.totalAmount });
+            updateUser({ walletBalance: nextBal });
           }
           await refreshCart();
           navigate(`/marketplace/order-success/${res.data.order._id}`);
           return;
         } else {
+          fetchLiveWalletBalance();
           setErrorMessage(res.data?.message || 'Wallet checkout failed');
           setProcessing(false);
           return;
@@ -147,6 +184,7 @@ export default function Cart() {
       rzpInstance.open();
     } catch (err) {
       console.error('Checkout error:', err);
+      fetchLiveWalletBalance();
       setErrorMessage(err.response?.data?.message || 'Checkout failed. Please try again.');
       setProcessing(false);
     }

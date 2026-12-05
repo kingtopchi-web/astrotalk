@@ -386,6 +386,16 @@ const loginExpert = async (req, res) => {
         if (reactivate) {
           expert.status = 'ACTIVE';
           await expert.save();
+          sendNotification({
+            recipientRole: 'ADMIN',
+            recipientModel: 'Admin',
+            title: 'Expert Account Reactivated',
+            message: `Expert ${expert.name} (${expert.email}) reactivated their account.`,
+            actionText: 'View Experts',
+            link: '/experts',
+            type: 'account_reactivation',
+            badge: 'Account'
+          }, req.app.get('io')).catch(() => {});
         } else {
           return res.status(403).json({ 
             message: 'Your account is currently deactivated. Would you like to reactivate it?',
@@ -421,6 +431,9 @@ const loginExpert = async (req, res) => {
 
       await expert.save();
 
+      const { syncExpertWalletWithPayouts } = require('../utils/expertWalletSync');
+      const syncedWalletBalance = await syncExpertWalletWithPayouts(expert._id);
+
       res.json({
         _id: expert._id,
         name: expert.name,
@@ -428,6 +441,7 @@ const loginExpert = async (req, res) => {
         role: expert.role,
         onlineStatus: expert.onlineStatus,
         verificationStatus: expert.verificationStatus,
+        walletBalance: syncedWalletBalance,
         token: generateToken(expert._id),
       });
     } else {
@@ -489,12 +503,24 @@ const reactivateExpert = async (req, res) => {
 
       await expert.save();
 
+      sendNotification({
+        recipientRole: 'ADMIN',
+        recipientModel: 'Admin',
+        title: 'Expert Account Reactivated',
+        message: `Expert ${expert.name} (${expert.email}) reactivated their account.`,
+        actionText: 'View Experts',
+        link: '/experts',
+        type: 'account_reactivation',
+        badge: 'Account'
+      }, req.app.get('io')).catch(() => {});
+
       res.json({
         _id: expert._id,
         name: expert.name,
         email: expert.email,
         role: expert.role,
         verificationStatus: expert.verificationStatus,
+        walletBalance: await require('../utils/expertWalletSync').syncExpertWalletWithPayouts(expert._id),
         token: generateToken(expert._id),
         message: 'Account reactivated successfully!'
       });

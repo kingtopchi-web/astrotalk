@@ -2,9 +2,11 @@ const Expert = require('../models/Expert');
 const Consultation = require('../models/Consultation');
 const Message = require('../models/Message');
 const PayoutTransaction = require('../models/PayoutTransaction');
+const WalletTransaction = require('../models/WalletTransaction');
 const Setting = require('../models/Setting');
 const crypto = require('crypto');
 const accountService = require('../services/RazorpayAccountService');
+const { syncExpertWalletWithPayouts, restoreExpertWalletOnPayoutCancel } = require('../utils/expertWalletSync');
 
 // GET /api/expert/profile
 exports.getMyExpertProfile = async (req, res) => {
@@ -37,6 +39,21 @@ exports.getMyExpertProfile = async (req, res) => {
   }
 };
 
+const getConsultationNetAndGift = (c) => {
+  const isCompleted = c.status === 'completed';
+  const isFree = Boolean(c.isFree);
+  const grossCost = !isCompleted || isFree ? 0 : Number(c.cost || 0);
+  const commissionRate = c.commissionRate || 20;
+  const platformFee = !isCompleted || isFree
+    ? 0
+    : Number(c.platformFee !== undefined ? c.platformFee : Math.round(grossCost * (commissionRate / 100)));
+  const earningAmount = !isCompleted || isFree
+    ? 0
+    : Number(c.expertEarning !== undefined ? c.expertEarning : (grossCost - platformFee));
+  const giftAmount = Math.max(0, Number(c.giftAmount || 0));
+  return { isCompleted, isFree, grossCost, platformFee, commissionRate, earningAmount, giftAmount };
+};
+
 // GET /api/expert/dashboard
 exports.getDashboardStats = async (req, res) => {
   try {
@@ -60,11 +77,16 @@ exports.getDashboardStats = async (req, res) => {
 
     const completedConsultations = await Consultation.find({
       expert: expertId,
-      status: 'completed',
-      paymentStatus: 'paid'
+      $or: [
+        { status: 'completed', paymentStatus: 'paid' },
+        { giftAmount: { $gt: 0 } }
+      ]
     });
 
-    const totalEarnings = completedConsultations.reduce((sum, current) => sum + (current.expertEarning || current.cost || 0), 0);
+    const totalEarnings = completedConsultations.reduce((sum, current) => {
+      const { earningAmount, giftAmount } = getConsultationNetAndGift(current);
+      return sum + earningAmount + giftAmount;
+    }, 0);
 
     let unreadMessagesCount = 0;
     try {
@@ -223,6 +245,24 @@ exports.updateMyExpertProfile = async (req, res) => {
       }
     }
 
+    const updatedVerificationFields = ['categoryId', 'subCategoryId', 'specialty', 'qualification', 'specialization'].some(
+      (field) => updates[field] !== undefined
+    );
+    if (updatedVerificationFields && existingExpert.verificationStatus !== 'APPROVED') {
+      const io = req.app.get('io');
+      const { sendNotification } = require('../utils/notificationDispatcher');
+      sendNotification({
+        recipientRole: 'ADMIN',
+        recipientModel: 'Admin',
+        title: 'Expert Verification Details Updated',
+        message: `${expert.name} updated qualification/category details for pending verification review.`,
+        actionText: 'Review Application',
+        link: '/expert-applications',
+        type: 'expert_reapproval',
+        badge: 'Verify'
+      }, io).catch(() => {});
+    }
+
     res.json({ message: 'Profile updated successfully', expert });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -319,48 +359,97 @@ exports.getEarnings = async (req, res) => {
   try {
     const expertId = req.user._id;
     
-    // Fetch completed consultations for earnings
+    // Fetch completed consultations and gifted consultations for earnings
     const completedConsultations = await Consultation.find({
       expert: expertId,
-      status: 'completed'
+      $or: [
+        { status: 'completed' },
+        { giftAmount: { $gt: 0 } }
+      ]
     }).populate('user', 'name').sort({ endTime: -1, startTime: -1 });
 
-    const history = completedConsultations.map(c => {
-      const isFree = Boolean(c.isFree);
-      const grossCost = isFree ? 0 : Number(c.cost || 0);
-      const commissionRate = c.commissionRate || 20;
-      const platformFee = isFree ? 0 : Number(c.platformFee !== undefined ? c.platformFee : Math.round(grossCost * (commissionRate / 100)));
-      const earningAmount = isFree ? 0 : Number(c.expertEarning !== undefined ? c.expertEarning : (grossCost - platformFee));
-      return {
-        _id: c._id,
-        createdAt: c.endTime || c.startTime || new Date(),
-        type: isFree ? 'FREE_PROMO' : 'EARNING',
-        isFree,
-        grossCost,
-        platformFee,
-        commissionRate,
-        description: isFree 
-          ? `🎁 Free Consultation with ${c.user ? c.user.name : 'Client'} (Promo)` 
-          : `Consultation with ${c.user ? c.user.name : 'Client'} (Gross: ₹${grossCost} | Fee/Tax: -₹${platformFee})`,
-        amount: earningAmount,
-        status: 'COMPLETED'
-      };
+    const history = [];
+    completedConsultations.forEach(c => {
+      const { isCompleted, isFree, grossCost, platformFee, commissionRate, earningAmount, giftAmount } = getConsultationNetAndGift(c);
+
+      if (isCompleted) {
+        history.push({
+          _id: c._id,
+          createdAt: c.endTime || c.startTime || new Date(),
+          type: isFree ? 'FREE_PROMO' : 'EARNING',
+          isFree,
+          grossCost,
+          platformFee,
+          commissionRate,
+          description: isFree 
+            ? `🎁 Free Consultation with ${c.user ? c.user.name : 'Client'} (Promo)` 
+            : `Consultation with ${c.user ? c.user.name : 'Client'} (Gross: ₹${grossCost} | Fee/Tax: -₹${platformFee})`,
+          amount: earningAmount,
+          status: 'COMPLETED'
+        });
+      }
+
+      if (giftAmount > 0) {
+        history.push({
+          _id: `${c._id}_gift`,
+          createdAt: c.giftSentAt || c.endTime || c.startTime || new Date(),
+          type: 'GIFT',
+          isFree: false,
+          grossCost: giftAmount,
+          platformFee: 0,
+          commissionRate: 0,
+          description: `🎁 Gift/Tip from ${c.user ? c.user.name : 'Client'}${c.giftMessage ? ` ("${c.giftMessage}")` : ''} (100% Yours)`,
+          amount: giftAmount,
+          status: 'COMPLETED'
+        });
+      }
     });
+
+    history.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
     const totalEarnings = history.reduce((sum, item) => sum + item.amount, 0);
     const totalGross = history.reduce((sum, item) => sum + (item.grossCost || item.amount), 0);
     const totalPlatformFee = history.reduce((sum, item) => sum + (item.platformFee || 0), 0);
 
-    // Compute payouts already requested or processed
+    const { sendNotification } = require('../utils/notificationDispatcher');
+
+    const getClaimedPayoutAmount = (payout) => {
+      if (!payout) return 0;
+      if (['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'].includes(payout.status)) {
+        return Number(payout.amount || 0);
+      }
+      return Number(payout.pennyDropDeducted || 0);
+    };
+
+    // Compute payouts already requested or processed (and preserve ₹1 penny-drop deduction on cancelled payouts)
     const existingPayouts = await PayoutTransaction.find({
       expert: expertId,
-      status: { $in: ['PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED'] }
-    });
-    const totalWithdrawnOrPending = existingPayouts.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const availablePayout = Math.max(0, Number((totalEarnings - totalWithdrawnOrPending).toFixed(2)));
+      payoutType: { $ne: 'MARKETPLACE_SELLER' },
+      $or: [
+        { status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'] } },
+        { pennyDropDeducted: { $gt: 0 } }
+      ]
+    }).sort({ createdAt: -1 });
+    const allPayoutHistory = await PayoutTransaction.find({
+      expert: expertId,
+      payoutType: { $ne: 'MARKETPLACE_SELLER' }
+    }).sort({ createdAt: -1 }).limit(15).lean();
+    const mostRecentPayout = allPayoutHistory[0] || null;
+    const latestRejectedPayout =
+      mostRecentPayout &&
+      (mostRecentPayout.status === 'CANCELLED' || mostRecentPayout.status === 'FAILED') &&
+      mostRecentPayout.failureReason
+        ? mostRecentPayout
+        : null;
+    const syncedWalletBalance = await syncExpertWalletWithPayouts(expertId);
+    const totalWithdrawnOrPending = existingPayouts.reduce((sum, p) => sum + getClaimedPayoutAmount(p), 0);
+    const availablePayout = Math.max(
+      0,
+      Number(Math.min(Math.max(0, totalEarnings - totalWithdrawnOrPending), Math.max(0, syncedWalletBalance)).toFixed(2))
+    );
 
     const globalSetting = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' });
-    const minPayoutAmount = (globalSetting && typeof globalSetting.minPayoutAmount === 'number' && globalSetting.minPayoutAmount > 0)
+    const minPayoutAmount = (globalSetting && globalSetting.minPayoutAmount !== undefined && Number(globalSetting.minPayoutAmount) > 0)
       ? Number(globalSetting.minPayoutAmount)
       : 100;
 
@@ -399,6 +488,8 @@ exports.getEarnings = async (req, res) => {
       availablePayout,
       minPayoutAmount,
       activePayout,
+      latestRejectedPayout,
+      payoutHistory: allPayoutHistory,
       totalWithdrawn: totalWithdrawnOrPending,
       payoutDaysInterval,
       payoutEstimatedDays,
@@ -453,26 +544,45 @@ exports.requestPayout = async (req, res) => {
       });
     }
 
-    // Compute available balance
+    // Compute available balance (consultation earnings + 100% of gifts received)
     const completedConsultations = await Consultation.find({
       expert: expert._id,
-      status: 'completed'
+      $or: [
+        { status: 'completed' },
+        { giftAmount: { $gt: 0 } }
+      ]
     });
     const totalEarnings = completedConsultations.reduce((sum, c) => {
-      if (c.isFree) return sum;
-      return sum + Number(c.expertEarning !== undefined ? c.expertEarning : (c.cost * 0.8) || 0);
+      const { earningAmount, giftAmount } = getConsultationNetAndGift(c);
+      return sum + earningAmount + giftAmount;
     }, 0);
+
+    const getClaimedPayoutAmount = (payout) => {
+      if (!payout) return 0;
+      if (['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'].includes(payout.status)) {
+        return Number(payout.amount || 0);
+      }
+      return Number(payout.pennyDropDeducted || 0);
+    };
 
     const existingPayouts = await PayoutTransaction.find({
       expert: expert._id,
-      status: { $in: ['PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED'] }
+      payoutType: { $ne: 'MARKETPLACE_SELLER' },
+      $or: [
+        { status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'] } },
+        { pennyDropDeducted: { $gt: 0 } }
+      ]
     });
 
-    const totalWithdrawnOrPending = existingPayouts.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const availablePayout = Math.max(0, Math.floor(totalEarnings - totalWithdrawnOrPending));
+    const syncedWalletBalance = await syncExpertWalletWithPayouts(expert._id);
+    const totalWithdrawnOrPending = existingPayouts.reduce((sum, p) => sum + getClaimedPayoutAmount(p), 0);
+    const availablePayout = Math.max(
+      0,
+      Math.floor(Math.min(Math.max(0, totalEarnings - totalWithdrawnOrPending), Math.max(0, syncedWalletBalance)))
+    );
 
     const globalSetting = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' });
-    const minPayoutAmount = (globalSetting && typeof globalSetting.minPayoutAmount === 'number' && globalSetting.minPayoutAmount > 0)
+    const minPayoutAmount = (globalSetting && globalSetting.minPayoutAmount !== undefined && Number(globalSetting.minPayoutAmount) > 0)
       ? Number(globalSetting.minPayoutAmount)
       : 100;
 
@@ -514,10 +624,37 @@ exports.requestPayout = async (req, res) => {
     const internalTransactionId = `PAYOUT_${Date.now()}_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const idempotencyKey = `IDEMP_${expert._id}_${availablePayout}_${Date.now()}`;
 
+    // Atomically deduct payout amount from Expert walletBalance so spent/withdrawn funds cannot be double-used
+    const debitedExpert = await Expert.findOneAndUpdate(
+      { _id: expert._id, walletBalance: { $gte: availablePayout } },
+      { $inc: { walletBalance: -availablePayout } },
+      { new: false }
+    );
+    if (!debitedExpert) {
+      return res.status(400).json({
+        message: 'Insufficient wallet balance for this payout request. Your balance may have already been spent or withdrawn.'
+      });
+    }
+
+    const balBefore = Number(debitedExpert.walletBalance || 0);
+    const balAfter = Math.max(0, Number((balBefore - availablePayout).toFixed(2)));
+    await WalletTransaction.create({
+      user: expert._id,
+      type: 'DEBIT',
+      amount: availablePayout,
+      status: 'SUCCESS',
+      balanceBefore: balBefore,
+      balanceAfter: balAfter,
+      description: `Consultation Payout Request #${internalTransactionId}`,
+      transactionType: 'PAYOUT',
+      internalTransactionId
+    }).catch((e) => console.error('Payout wallet tx log failed:', e.message));
+
     // Create PayoutTransaction record in database
     const payoutRecord = new PayoutTransaction({
       expert: expert._id,
       amount: availablePayout,
+      walletDeducted: true,
       currency: 'INR',
       accountCode: defaultPayoutAccount,
       status: 'PENDING',
@@ -641,11 +778,32 @@ exports.cancelPayout = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Active pending verification payout not found.' });
     }
 
-    payout.status = 'CANCELLED';
-    payout.failureReason = 'Cancelled by expert prior to verification';
-    await payout.save();
+    const wasPennyDropSent = Boolean(
+      payout.pennyDropTransactionRef ||
+      payout.pennyDropConfirmed ||
+      payout.pennyDropDeducted > 0 ||
+      payout.status === 'VERIFICATION_PENDING' ||
+      payout.notes?.pennyDropInitiatedAt
+    );
+    const pennyDeducted = wasPennyDropSent ? Math.min(payout.pennyDropAmount || 1, payout.amount || 0) : 0;
+    const restoredAmount = Math.max(0, (payout.amount || 0) - pennyDeducted);
 
-    res.json({ success: true, message: 'Payout request cancelled. Balance restored to your earnings.' });
+    payout.status = 'CANCELLED';
+    payout.pennyDropDeducted = pennyDeducted;
+    payout.failureReason = pennyDeducted > 0
+      ? `Cancelled by expert prior to final disbursement (₹${pennyDeducted} verification already sent)`
+      : 'Cancelled by expert prior to verification';
+    await payout.save();
+    await restoreExpertWalletOnPayoutCancel(payout);
+
+    res.json({
+      success: true,
+      message: pennyDeducted > 0
+        ? `Payout request cancelled. Since ₹${pennyDeducted} verification test transfer was already sent to your bank, remaining ₹${restoredAmount} has been restored to your earnings.`
+        : 'Payout request cancelled. Balance restored to your earnings.',
+      pennyDropDeducted: pennyDeducted,
+      restoredAmount
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to cancel payout', error: error.message });
   }

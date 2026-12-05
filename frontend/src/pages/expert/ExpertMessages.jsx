@@ -20,7 +20,6 @@ import {
   Square,
   X,
   AlertTriangle,
-  Paperclip,
   User,
   Flag
 } from 'lucide-react';
@@ -527,7 +526,7 @@ function ExpertMessages() {
   });
 
   return (
-    <div className="bg-white rounded-2xl md:rounded-3xl shadow-xs border border-slate-200/90 overflow-hidden flex h-[calc(100vh-100px)] min-h-[580px] relative w-full">
+    <div className="bg-white rounded-2xl md:rounded-3xl shadow-xs border border-slate-200/90 overflow-hidden flex h-[calc(100vh-175px)] md:h-[calc(100vh-180px)] min-h-[460px] relative w-full">
       
       {/* Conversations Sidebar (Full width on mobile when no chat open, hidden when chat open) */}
       <div className={`w-full md:w-80 lg:w-[320px] border-r border-slate-150 flex-col bg-white shrink-0 h-full ${activeConversation ? 'hidden md:flex' : 'flex'}`}>
@@ -616,7 +615,7 @@ function ExpertMessages() {
         <div className="flex-1 flex flex-col bg-white w-full h-full min-w-0">
           
           {/* Chat Header */}
-          <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex justify-between items-center bg-white z-10 gap-2 shrink-0">
+          <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex justify-between items-center bg-white z-[1] gap-2 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               {/* Mobile Back Button */}
               <button 
@@ -936,15 +935,6 @@ function ExpertMessages() {
             ) : null}
 
             <div className="flex items-center gap-2 sm:gap-3 w-full">
-              {/* Attachment Paperclip Button */}
-              <button 
-                type="button" 
-                className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-full transition-colors cursor-pointer shrink-0" 
-                title="Attach file"
-              >
-                <Paperclip size={20} />
-              </button>
-
               {/* Pill Text Input */}
               <div className="flex-1 bg-slate-100/80 rounded-full px-4 sm:px-5 py-2.5 flex items-center focus-within:bg-white focus-within:ring-1 focus-within:ring-amber-400 focus-within:border-amber-400 border border-transparent transition-all">
                 <input 

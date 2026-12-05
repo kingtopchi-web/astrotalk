@@ -117,14 +117,20 @@ export default function AdminNotificationDropdown({ buttonClassName = '', contai
         return <CreditCard className="w-5 h-5 text-blue-600" />;
       case 'payout_processed':
         return <Check className="w-5 h-5 text-emerald-600" />;
+      case 'bank_verification_request':
+        return <CreditCard className="w-5 h-5 text-indigo-600" />;
       case 'refund_request':
         return <RefreshCw className="w-5 h-5 text-rose-600" />;
       case 'payment_issue':
       case 'payment_alert':
         return <AlertTriangle className="w-5 h-5 text-rose-600" />;
       case 'expert_registration':
+      case 'user_registration':
+      case 'account_reactivation':
         return <UserCheck className="w-5 h-5 text-purple-600" />;
       case 'expert_documents':
+      case 'document_submitted':
+      case 'marketplace_product':
         return <FileText className="w-5 h-5 text-indigo-600" />;
       case 'expert_reapproval':
         return <UserCheck className="w-5 h-5 text-amber-600" />;

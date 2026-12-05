@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import axios from 'axios';
 import { UserCheck, X, ArrowRight, Mail, KeyRound, Edit2, RotateCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePlatformSettings } from '../context/PlatformSettingsContext';
 import Header from '../components/Header';
 import SocialAuthButtons from '../components/SocialAuthButtons';
 import { getApiUrl } from '../utils/apiConfig';
@@ -21,6 +22,7 @@ function Login() {
   const [confirmActivate, setConfirmActivate] = useState(false);
   const [reactivating, setReactivating] = useState(false);
   const { user, login } = useAuth();
+  const { platformLogo, platformName } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -184,9 +186,14 @@ function Login() {
             <Link to="/" className="flex items-center gap-3.5 group select-none">
               <div className="w-14 h-14 sm:w-15 sm:h-15 rounded-2xl overflow-hidden bg-white border border-slate-200/90 shadow-sm flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all duration-300">
                 <img 
-                  src="/logo.png" 
-                  alt="ExpertHub Logo" 
+                  src={platformLogo || '/logo.png'} 
+                  alt={`${platformName || 'ExpertHub'} Logo`} 
                   className="w-full h-full object-cover" 
+                  onError={(e) => {
+                    if (!e.currentTarget.src.endsWith('/logo.png')) {
+                      e.currentTarget.src = '/logo.png';
+                    }
+                  }}
                 />
               </div>
               <div className="flex flex-col text-left">

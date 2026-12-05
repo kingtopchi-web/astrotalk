@@ -15,7 +15,7 @@ const getNotificationCategory = (type = '', title = '') => {
     return 'messages';
   }
 
-  if (['wallet_topup', 'wallet_update', 'wallet_recharge', 'earnings_update', 'payout_request', 'payout_processed'].includes(t) ||
+  if (['wallet_topup', 'wallet_update', 'wallet_recharge', 'earnings_update', 'payout_request', 'payout_processed', 'payout_failed'].includes(t) ||
       text.includes('wallet') || text.includes('recharge') || text.includes('payout') || text.includes('earnings')) {
     return 'wallet';
   }

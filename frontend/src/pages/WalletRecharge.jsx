@@ -56,6 +56,67 @@ function WalletRecharge() {
 
   const quickAmounts = [100, 500, 1000];
 
+  // Dynamically recompute bonus & total credit whenever recharge amount changes
+  const computeCouponBonus = (coupon, rawAmount) => {
+    const amt = parseFloat(rawAmount);
+    if (!coupon || !amt || amt <= 0 || isNaN(amt)) {
+      return {
+        isValidAmount: false,
+        belowMin: false,
+        minRechargeAmount: Number(coupon?.minRechargeAmount || 0),
+        bonusAmount: 0,
+        rechargeAmount: 0,
+        totalCredit: 0
+      };
+    }
+
+    const minAmt = Number(coupon.minRechargeAmount || 0);
+    if (minAmt > 0 && amt < minAmt) {
+      return {
+        isValidAmount: false,
+        belowMin: true,
+        minRechargeAmount: minAmt,
+        bonusAmount: 0,
+        rechargeAmount: amt,
+        totalCredit: amt
+      };
+    }
+
+    let bonus = 0;
+    if (coupon.discountType === 'FLAT') {
+      bonus = coupon.discountValue || coupon.flatBonus || 0;
+    } else if (coupon.discountType === 'PERCENTAGE') {
+      bonus = (amt * (coupon.discountValue || coupon.percentageBonus || 0)) / 100;
+      if (coupon.maxDiscountAmount > 0 && bonus > coupon.maxDiscountAmount) {
+        bonus = coupon.maxDiscountAmount;
+      }
+    } else if (coupon.discountType === 'BOTH') {
+      const pct = coupon.percentageBonus || coupon.discountValue || 0;
+      const flat = coupon.flatBonus || 0;
+      let pctBonus = (amt * pct) / 100;
+      if (coupon.maxDiscountAmount > 0 && pctBonus > coupon.maxDiscountAmount) {
+        pctBonus = coupon.maxDiscountAmount;
+      }
+      bonus = pctBonus + flat;
+    } else {
+      bonus = coupon.bonusAmount || 0;
+    }
+
+    bonus = Math.round(bonus * 100) / 100;
+    const totalCredit = Math.round((amt + bonus) * 100) / 100;
+
+    return {
+      isValidAmount: true,
+      belowMin: false,
+      minRechargeAmount: minAmt,
+      bonusAmount: bonus,
+      rechargeAmount: amt,
+      totalCredit
+    };
+  };
+
+  const liveCouponCalc = appliedCoupon ? computeCouponBonus(appliedCoupon, customAmount) : null;
+
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target)) {
@@ -252,9 +313,12 @@ function WalletRecharge() {
               fetchWalletData(); // Refresh tx list
               setCustomAmount('');
               if (appliedCoupon) {
+                const creditedBonus = verifyRes.data.bonusAmount ?? orderData.bonusAmount ?? liveCouponCalc?.bonusAmount ?? 0;
                 setCouponMsg({
                   type: 'success',
-                  text: `Recharge successful! ₹${appliedCoupon.bonusAmount} extra bonus was credited to your wallet.`
+                  text: creditedBonus > 0
+                    ? `Recharge successful! ₹${creditedBonus} extra bonus was credited to your wallet.`
+                    : 'Recharge successful!'
                 });
                 setAppliedCoupon(null);
                 setCouponInput('');
@@ -441,26 +505,43 @@ function WalletRecharge() {
                 </div>
 
                 {/* Coupon Feedback Message */}
-                {couponMsg && (
+                {appliedCoupon ? (
                   <p className={`text-[11px] font-semibold mt-1.5 flex items-center gap-1 ${
-                    couponMsg.type === 'success' ? 'text-emerald-700' : 'text-rose-600'
+                    liveCouponCalc?.isValidAmount ? 'text-emerald-700' : 'text-amber-700'
                   }`}>
-                    {couponMsg.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : '✕ '}
-                    {couponMsg.text}
+                    {liveCouponCalc?.isValidAmount ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        Coupon '{appliedCoupon.code}' applied! You will receive ₹{liveCouponCalc.bonusAmount} EXTRA wallet credits.
+                      </>
+                    ) : liveCouponCalc?.belowMin ? (
+                      <>Min. recharge of ₹{liveCouponCalc.minRechargeAmount} required for '{appliedCoupon.code}' bonus.</>
+                    ) : (
+                      <>Enter a valid amount to calculate '{appliedCoupon.code}' bonus.</>
+                    )}
                   </p>
+                ) : (
+                  couponMsg && (
+                    <p className={`text-[11px] font-semibold mt-1.5 flex items-center gap-1 ${
+                      couponMsg.type === 'success' ? 'text-emerald-700' : 'text-rose-600'
+                    }`}>
+                      {couponMsg.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : '✕ '}
+                      {couponMsg.text}
+                    </p>
+                  )
                 )}
 
                 {/* Applied Bonus Breakdown Badge */}
-                {appliedCoupon && (
+                {appliedCoupon && liveCouponCalc?.isValidAmount && (
                   <div className="mt-2 p-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200 flex items-center justify-between text-xs">
                     <div>
                       <span className="font-bold text-emerald-800">Coupon '{appliedCoupon.code}' Active</span>
                       <p className="text-[11px] text-emerald-700 mt-0.5">
-                        Pay ₹{appliedCoupon.rechargeAmount} → Get <strong className="text-emerald-900 font-extrabold">₹{appliedCoupon.totalCredit}</strong> in wallet (+₹{appliedCoupon.bonusAmount} bonus)
+                        Pay ₹{liveCouponCalc.rechargeAmount} → Get <strong className="text-emerald-900 font-extrabold">₹{liveCouponCalc.totalCredit}</strong> in wallet (+₹{liveCouponCalc.bonusAmount} bonus)
                       </p>
                     </div>
                     <span className="px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900 text-[10px] font-extrabold uppercase tracking-wide">
-                      +₹{appliedCoupon.bonusAmount} Extra
+                      +₹{liveCouponCalc.bonusAmount} Extra
                     </span>
                   </div>
                 )}
@@ -476,9 +557,9 @@ function WalletRecharge() {
               <span>
                 {addingMoney
                   ? 'Processing...'
-                  : appliedCoupon
-                  ? `+ Proceed to Pay ₹${customAmount} (Get ₹${appliedCoupon.totalCredit})`
-                  : '+ Proceed to Pay'}
+                  : appliedCoupon && liveCouponCalc?.isValidAmount
+                  ? `+ Proceed to Pay ₹${customAmount} (Get ₹${liveCouponCalc.totalCredit})`
+                  : `+ Proceed to Pay${customAmount && parseFloat(customAmount) > 0 ? ` ₹${customAmount}` : ''}`}
               </span>
             </button>
           </div>

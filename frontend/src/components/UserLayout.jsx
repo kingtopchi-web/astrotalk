@@ -24,7 +24,7 @@ import LogoutModal from './LogoutModal';
 
 const UserLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = false }) => {
   const { user, logout } = useAuth();
-  const { platformName, supportEmail, contactPhone, address } = usePlatformSettings();
+  const { platformName, platformLogo, supportEmail, contactPhone, address } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -78,7 +78,7 @@ const UserLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = f
         <div className="p-5 border-b border-slate-200 dark:border-slate-800">
           <Link to="/" className="flex items-center gap-3 group select-none">
             <div className="w-11 h-11 rounded-2xl overflow-hidden bg-white border border-slate-200/90 shadow-sm flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all duration-200">
-              <img src="/logo.png" alt="ExpertHub" className="w-full h-full object-cover" />
+              <img src={platformLogo || '/logo.png'} alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" onError={(e) => { if (!e.currentTarget.src.endsWith('/logo.png')) e.currentTarget.src = '/logo.png'; }} />
             </div>
             <div className="flex flex-col">
               <span className="text-lg font-black text-slate-900 dark:text-white tracking-tight leading-none">
@@ -157,7 +157,7 @@ const UserLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = f
 
             <Link to="/" className="flex items-center gap-2 justify-center">
               <div className="w-8 h-8 rounded-xl overflow-hidden bg-white border border-slate-200/80 shadow-xs flex items-center justify-center shrink-0">
-                <img src="/logo.png" alt="ExpertHub" className="w-full h-full object-cover" />
+                <img src={platformLogo || '/logo.png'} alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" onError={(e) => { if (!e.currentTarget.src.endsWith('/logo.png')) e.currentTarget.src = '/logo.png'; }} />
               </div>
               <h1 className="text-base font-black text-on-surface leading-none">{platformName || 'ExpertHub'}</h1>
             </Link>
@@ -188,7 +188,7 @@ const UserLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = f
               <div className="p-4 border-b border-slate-200 dark:border-slate-800">
                 <div className="flex items-center gap-2.5 px-2 py-1">
                   <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-slate-200/80 shadow-xs flex items-center justify-center shrink-0">
-                    <img src="/logo.png" alt="ExpertHub" className="w-full h-full object-cover" />
+                    <img src={platformLogo || '/logo.png'} alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" onError={(e) => { if (!e.currentTarget.src.endsWith('/logo.png')) e.currentTarget.src = '/logo.png'; }} />
                   </div>
                   <span className="text-lg font-black text-slate-900 dark:text-white tracking-tight">{platformName || 'ExpertHub'}</span>
                 </div>

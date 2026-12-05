@@ -288,22 +288,31 @@ exports.processPayoutRequest = async (req, res) => {
       }
     }
     
-    // 1 rupya deduct karke payout (since ₹1 was already credited during penny-drop verification)
-    const finalDisbursedAmount = (payout.pennyDropConfirmed && payout.remainingAmount)
-      ? payout.remainingAmount
-      : (payout.amount > 1 ? payout.amount - 1 : payout.amount);
+    // Deduct ₹1 only if ₹1 penny-drop verification transfer was actually sent earlier
+    const hasPennyDrop = Boolean(
+      payout.pennyDropConfirmed ||
+      payout.pennyDropTransactionRef ||
+      payout.pennyDropDeducted > 0 ||
+      payout.notes?.pennyDropInitiatedAt
+    );
+    const pennyDeduct = hasPennyDrop ? Math.min(payout.pennyDropAmount || 1, payout.amount || 0) : 0;
+    const finalDisbursedAmount = hasPennyDrop
+      ? Math.max(0, payout.remainingAmount !== undefined ? payout.remainingAmount : (payout.amount || 0) - pennyDeduct)
+      : Number(payout.amount || 0);
 
-    if (mode === 'manual_transfer') {
-      // Mark as paid manually (Admin transferred via IMPS/NEFT/UPI directly)
+    payout.pennyDropDeducted = pennyDeduct;
+
+    if (finalDisbursedAmount <= 0 || mode === 'manual_transfer') {
+      // Mark as paid manually (or already 100% settled via ₹1 verification transfer)
       payout.status = 'PROCESSED';
-      payout.providerPayoutId = referenceNumber || `MANUAL_${Date.now()}`;
+      payout.providerPayoutId = referenceNumber || (finalDisbursedAmount <= 0 ? (payout.pennyDropTransactionRef || `PENNY_FULL_${Date.now()}`) : `MANUAL_${Date.now()}`);
       payout.processedAt = new Date();
       payout.notes = {
         ...payout.notes,
-        manualApproval: true,
+        manualApproval: mode === 'manual_transfer',
         referenceNumber,
         finalDisbursedAmount,
-        pennyDropDeducted: 1,
+        pennyDropDeducted: pennyDeduct,
         processedBy: req.user?.email || 'admin'
       };
       await payout.save();
@@ -314,7 +323,9 @@ exports.processPayoutRequest = async (req, res) => {
         recipientRole,
         recipientModel,
         title: 'Payout Disbursed Successfully',
-        message: `Aapka requested payout transfer ho gaya hai: ₹${finalDisbursedAmount} credited to bank account ending in ****${payout.bankDetails?.accountNumber?.slice(-4) || '****'} (₹1 verification already credited). Ref: ${payout.providerPayoutId}`,
+        message: pennyDeduct > 0
+          ? `Aapka requested payout transfer ho gaya hai: ₹${finalDisbursedAmount} credited to bank account ending in ****${payout.bankDetails?.accountNumber?.slice(-4) || '****'} (₹${pennyDeduct} verification already credited). Ref: ${payout.providerPayoutId}`
+          : `Aapka requested payout transfer ho gaya hai: ₹${finalDisbursedAmount} credited to bank account ending in ****${payout.bankDetails?.accountNumber?.slice(-4) || '****'}. Ref: ${payout.providerPayoutId}`,
         actionText: 'View Payout',
         link: targetLink,
         type: 'payout_processed',
@@ -323,7 +334,9 @@ exports.processPayoutRequest = async (req, res) => {
 
       return res.json({
         success: true,
-        message: `Payout of ₹${finalDisbursedAmount} (₹1 verification deducted from total ₹${payout.amount}) marked as successfully processed!`,
+        message: pennyDeduct > 0
+          ? `Payout of ₹${finalDisbursedAmount} (₹${pennyDeduct} verification already sent from total ₹${payout.amount}) marked as successfully processed!`
+          : `Payout of ₹${finalDisbursedAmount} marked as successfully processed!`,
         payout
       });
     }
@@ -332,13 +345,14 @@ exports.processPayoutRequest = async (req, res) => {
     const targetAccountCode = overrideAccountCode || payout.accountCode;
     const result = await payoutService.initiatePayout({
       expertId: recipientId,
+      recipientModel,
       amount: finalDisbursedAmount,
       overrideAccountCode: targetAccountCode,
       notes: {
         payoutRecordId: payout._id.toString(),
         internalId: payout.internalTransactionId,
         finalDisbursedAmount,
-        pennyDropDeducted: 1
+        pennyDropDeducted: pennyDeduct
       },
       adminUser: req.user,
       existingPayoutId: payout._id
@@ -356,7 +370,9 @@ exports.processPayoutRequest = async (req, res) => {
       recipientRole,
       recipientModel,
       title: 'Payout Disbursed via RazorpayX',
-      message: `Aapka payout transfer complete ho gaya hai: ₹${finalDisbursedAmount} has been processed via RazorpayX (₹1 verification already credited). Ref: ${result.providerPayoutId}`,
+      message: pennyDeduct > 0
+        ? `Aapka payout transfer complete ho gaya hai: ₹${finalDisbursedAmount} has been processed via RazorpayX (₹${pennyDeduct} verification already credited). Ref: ${result.providerPayoutId}`
+        : `Aapka payout transfer complete ho gaya hai: ₹${finalDisbursedAmount} has been processed via RazorpayX. Ref: ${result.providerPayoutId}`,
       actionText: 'View Payout',
       link: targetLink,
       type: 'payout_processed',
@@ -366,8 +382,8 @@ exports.processPayoutRequest = async (req, res) => {
     res.json({
       success: true,
       message: result.isSimulated
-        ? `Payout of ₹${payout.amount} processed successfully in Test Mode (Ref: ${result.providerPayoutId})!`
-        : `Payout of ₹${payout.amount} successfully dispatched via RazorpayX!`,
+        ? `Payout of ₹${finalDisbursedAmount}${pennyDeduct > 0 ? ` (+₹${pennyDeduct} verified)` : ''} processed successfully in Test Mode (Ref: ${result.providerPayoutId})!`
+        : `Payout of ₹${finalDisbursedAmount}${pennyDeduct > 0 ? ` (+₹${pennyDeduct} verified)` : ''} successfully dispatched via RazorpayX!`,
       payout
     });
   } catch (error) {
@@ -456,16 +472,36 @@ exports.rejectPayoutRequest = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot reject an already completed payout.' });
     }
 
+    const wasPennyDropSent = Boolean(
+      payout.pennyDropTransactionRef ||
+      payout.pennyDropConfirmed ||
+      payout.pennyDropDeducted > 0 ||
+      payout.status === 'VERIFICATION_PENDING' ||
+      payout.notes?.pennyDropInitiatedAt
+    );
+    const pennyDeducted = wasPennyDropSent ? Math.min(payout.pennyDropAmount || 1, payout.amount || 0) : 0;
+    const restoredAmount = Math.max(0, (payout.amount || 0) - pennyDeducted);
+
     payout.status = 'CANCELLED';
+    payout.pennyDropDeducted = pennyDeducted;
     payout.failureReason = reason || 'Rejected by Administrator';
+    payout.notes = {
+      ...payout.notes,
+      pennyDropDeducted: pennyDeducted,
+      restoredAmount
+    };
     await payout.save();
+    const { restoreExpertWalletOnPayoutCancel } = require('../utils/expertWalletSync');
+    await restoreExpertWalletOnPayoutCancel(payout);
 
     const io = req.app.get('io');
     const { sendNotification } = require('../utils/notificationDispatcher');
-    const recipientId = payout.recipientId || payout.expert?._id || payout.expert;
+    const recipientId = payout.recipientId?._id || payout.recipientId || payout.expert?._id || payout.expert;
     const recipientRole = payout.recipientModel === 'User' ? 'USER' : 'EXPERT';
     const recipientModel = payout.recipientModel || 'Expert';
-    const targetLink = recipientRole === 'EXPERT' ? '/expert/earnings' : '/marketplace/seller';
+    const targetLink = (payout.payoutType === 'MARKETPLACE_SELLER' || recipientRole === 'USER')
+      ? '/marketplace/seller'
+      : '/expert/earnings';
 
     if (recipientId) {
       await sendNotification({
@@ -473,17 +509,21 @@ exports.rejectPayoutRequest = async (req, res) => {
         recipientRole,
         recipientModel,
         title: 'Payout Request Rejected',
-        message: `Your payout request of ₹${payout.amount} was rejected: "${payout.failureReason}". Funds remain in your earnings balance.`,
-        actionText: 'Check Bank Details',
+        message: pennyDeducted > 0
+          ? `Your payout request of ₹${payout.amount} was rejected: "${payout.failureReason}". Since ₹${pennyDeducted} bank verification transfer was already sent, ₹${restoredAmount} has been restored to your earnings balance.`
+          : `Your payout request of ₹${payout.amount} was rejected: "${payout.failureReason}". Funds remain in your earnings balance.`,
+        actionText: 'View Reason & Balance',
         link: targetLink,
         type: 'payout_failed',
         badge: 'Rejected'
-      }, io).catch(() => {});
+      }, io).catch((err) => console.error('Payout rejection notification failed:', err.message));
     }
 
     res.json({
       success: true,
-      message: 'Payout request rejected.',
+      message: pennyDeducted > 0
+        ? `Payout request rejected. ₹${pennyDeducted} verification transfer retained; ₹${restoredAmount} restored to seller balance.`
+        : 'Payout request rejected.',
       payout
     });
   } catch (error) {

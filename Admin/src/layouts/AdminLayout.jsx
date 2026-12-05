@@ -13,6 +13,8 @@ import AdminSearchBar from '../components/AdminSearchBar';
 import AdminThemeToggle from '../components/AdminThemeToggle';
 import LogoutModal from '../components/LogoutModal';
 import { ADMIN_API_URL } from '../utils/apiConfig';
+import { createAdminSocket } from '../utils/socket';
+import { prependIncomingNotification } from '../utils/notificationService';
 
 const API = ADMIN_API_URL;
 
@@ -420,9 +422,6 @@ function AdminLayout() {
   const location = useLocation();
 
   const token = localStorage.getItem('adminToken');
-  if (!token) {
-    return <Navigate to="/login" replace />;
-  }
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -455,23 +454,78 @@ function AdminLayout() {
 
   const [platformLogo, setPlatformLogo] = useState('');
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [liveAlert, setLiveAlert] = useState(null);
 
   useEffect(() => {
+    const token = localStorage.getItem('adminToken');
+    if (!token) return;
+
+    const socket = createAdminSocket();
+
+    const handleConnect = () => {
+      socket.emit('join_role', 'ADMIN');
+      if (adminUser?._id) {
+        socket.emit('join_user', adminUser._id);
+      }
+    };
+
+    const handleNewNotification = (notif) => {
+      if (!notif) return;
+      prependIncomingNotification(notif);
+      setLiveAlert(notif);
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('new_notification', handleNewNotification);
+
+    if (socket.connected) {
+      handleConnect();
+    }
+
+    return () => {
+      socket.off('connect', handleConnect);
+      socket.off('new_notification', handleNewNotification);
+      socket.disconnect();
+    };
+  }, [adminUser?._id]);
+
+  useEffect(() => {
+    if (!liveAlert) return;
+    const timer = setTimeout(() => setLiveAlert(null), 8000);
+    return () => clearTimeout(timer);
+  }, [liveAlert]);
+
+  useEffect(() => {
+    if (!token) return;
     const fetchLogo = async () => {
       try {
-        const token = localStorage.getItem('adminToken');
+        const currentToken = localStorage.getItem('adminToken');
+        if (!currentToken) return;
         const res = await axios.get(`${API}/settings`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          headers: { Authorization: `Bearer ${currentToken}` },
         });
-        if (res.data?.platformLogo) {
-          setPlatformLogo(res.data.platformLogo);
-        }
+        setPlatformLogo(res.data?.platformLogo || '');
       } catch (err) {
         // fallback to /logo.png
       }
     };
     fetchLogo();
-  }, []);
+
+    const handleSettingsUpdated = (e) => {
+      if (e?.detail && 'platformLogo' in e.detail) {
+        setPlatformLogo(e.detail.platformLogo || '');
+      } else {
+        fetchLogo();
+      }
+    };
+
+    window.addEventListener('admin-settings-updated', handleSettingsUpdated);
+    window.addEventListener('focus', fetchLogo);
+    return () => {
+      window.removeEventListener('admin-settings-updated', handleSettingsUpdated);
+      window.removeEventListener('focus', fetchLogo);
+    };
+  }, [token]);
 
   const handleLogout = () => {
     setShowLogoutModal(true);
@@ -527,11 +581,13 @@ function AdminLayout() {
 
   // Fetch sidebar stats
   useEffect(() => {
+    if (!token) return;
     const fetchStats = async () => {
       try {
-        const token = localStorage.getItem('adminToken');
+        const currentToken = localStorage.getItem('adminToken');
+        if (!currentToken) return;
         const res = await axios.get(`${API}/sidebar-stats`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${currentToken}` },
         });
         setStats(res.data);
       } catch (e) {
@@ -542,7 +598,11 @@ function AdminLayout() {
     // Refresh every 60s
     const interval = setInterval(fetchStats, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [token]);
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex w-full max-w-full overflow-x-hidden">
@@ -761,6 +821,47 @@ function AdminLayout() {
         onClose={() => setShowLogoutModal(false)}
         onConfirm={confirmLogout}
       />
+
+      {/* Real-time Admin Notification Toast */}
+      {liveAlert && (
+        <div className="fixed top-20 right-4 sm:right-6 z-50 max-w-sm w-[calc(100%-2rem)] bg-white dark:bg-slate-800 border border-blue-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <Bell size={18} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">{liveAlert.title}</p>
+              {liveAlert.badge && (
+                <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[9px] font-bold uppercase shrink-0">
+                  {liveAlert.badge}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">{liveAlert.message}</p>
+            {liveAlert.link && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = liveAlert.link;
+                  setLiveAlert(null);
+                  navigate(target);
+                }}
+                className="mt-2 text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                {liveAlert.actionText || 'Review Now'} →
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setLiveAlert(null)}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 shrink-0"
+            aria-label="Close notification"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

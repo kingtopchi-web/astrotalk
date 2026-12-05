@@ -263,6 +263,14 @@ export default function Settings() {
 
       if (saved) {
         setSaveSuccess(true);
+        window.dispatchEvent(
+          new CustomEvent('admin-settings-updated', {
+            detail: {
+              platformName: cleanData.platformName,
+              platformLogo: cleanData.platformLogo,
+            },
+          })
+        );
         setTimeout(() => setSaveSuccess(false), 4000);
       }
       return saved;
@@ -1173,14 +1181,14 @@ export default function Settings() {
                       name="payoutDaysInterval"
                       value={formData.payoutDaysInterval ?? 7}
                       onChange={handleChange}
-                      min="1"
+                      min="0"
                       step="1"
                       className="w-28 px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-center"
                     />
                     <span className="text-sm font-bold text-slate-700">Days</span>
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Kitne din me expert payout request submit kar sakta hai (e.g. 7 = weekly, 15 = bi-weekly, 30 = monthly). Ek baar payout request karne ke baad agla request itne din ke cooldown ke baad hi submit hoga.
+                    Kitne din me expert payout request submit kar sakta hai (e.g. 0 = no cooldown / anytime, 7 = weekly, 15 = bi-weekly, 30 = monthly).
                   </p>
                 </div>
 
@@ -1248,10 +1256,10 @@ export default function Settings() {
                     </div>
                     <div>
                       <p className="text-sm font-bold text-slate-900">
-                        Payout Frequency: Every {formData.payoutDaysInterval || 7} Days
+                        Payout Frequency: Every {formData.payoutDaysInterval ?? 7} Days
                       </p>
                       <p className="text-xs text-slate-500">
-                        Min. Withdrawal: ₹{formData.minPayoutAmount || 100} • Processed within ~{formData.payoutEstimatedDays || 3} business days
+                        Min. Withdrawal: ₹{formData.minPayoutAmount ?? 100} • Processed within ~{formData.payoutEstimatedDays ?? 3} business days
                       </p>
                     </div>
                   </div>

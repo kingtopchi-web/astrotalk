@@ -7,9 +7,12 @@ import { useAuth } from '../context/AuthContext';
 import { fetchFreeChatConfig, getApiUrl } from '../utils/apiConfig';
 import FreeCallShareModal from '../components/FreeCallShareModal';
 import { isExpertServiceAvailable } from '../utils/serviceAvailability';
+import { useCall } from '../context/CallContext';
+import { isSelfExpert, SELF_CONSULTATION_MESSAGE, ACTIVE_CALL_BLOCK_MESSAGE } from '../utils/selfExpertCheck';
 
 function FreeServices() {
   const { user } = useAuth();
+  const { activeCall } = useCall();
   const [experts, setExperts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,7 +55,12 @@ function FreeServices() {
   const usedExpertIds = freeChatStatus?.usedExpertIds || [];
   const hasUsedToday = Boolean(freeChatStatus?.hasUsedToday);
   const durationMinutes = freeChatStatus?.freeChatDurationMinutes || 5;
-  const isFreeChatEnabled = freeChatStatus ? (freeChatStatus.enableFreeChat !== false && !freeChatStatus.hasRecharged && !user?.hasRechargedWallet) : true;
+  const isRechargedBlocked = Boolean(
+    freeChatStatus?.hasRecharged ||
+    freeChatStatus?.reason === 'RECHARGE_ALREADY_DONE' ||
+    user?.hasRechargedWallet
+  );
+  const isFreeChatEnabled = freeChatStatus ? (freeChatStatus.enableFreeChat !== false && !isRechargedBlocked) : true;
   const allExpertsClaimed = experts.length > 0 && experts.every(e => usedExpertIds.includes(e._id));
 
   const handleStartFreeCall = async (expertId) => {
@@ -60,12 +68,24 @@ function FreeServices() {
       navigate('/login?redirect=/free-services');
       return;
     }
+    if (activeCall?.consultationId) {
+      alert(ACTIVE_CALL_BLOCK_MESSAGE);
+      return;
+    }
+    if (isSelfExpert(user, expertId)) {
+      alert(SELF_CONSULTATION_MESSAGE);
+      return;
+    }
     if (user.role !== 'USER') {
       alert('Only client accounts can start a free consultation.');
       return;
     }
     if (isFreeChatEnabled === false) {
-      alert('Free audio call consultation is currently disabled by administrator.');
+      alert(
+        isRechargedBlocked
+          ? 'Free consultation sirf first wallet recharge se pehle available hai.'
+          : 'Free audio call consultation is currently disabled by administrator.'
+      );
       return;
     }
     if (usedExpertIds.includes(expertId)) {
@@ -160,7 +180,11 @@ function FreeServices() {
               ) : !isFreeChatEnabled ? (
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-600 bg-amber-50 px-3.5 py-2 rounded-2xl border border-amber-200 w-fit">
                   <AlertCircle size={15} />
-                  <span>Free call consultations are temporarily disabled by platform admin.</span>
+                  <span>
+                    {isRechargedBlocked
+                      ? 'Free consultation sirf first wallet recharge se pehle available hai.'
+                      : 'Free call consultations are temporarily disabled by platform admin.'}
+                  </span>
                 </div>
               ) : allExpertsClaimed ? (
                 <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 px-3.5 py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800 w-fit">
@@ -272,28 +296,27 @@ function FreeServices() {
                           !isAudioEnabled
                             ? 'Audio Call - Not Available Now'
                             : isClaimedWithExpert
-                            ? 'You have already used your 1-time free audio call with this expert.'
-                            : hasUsedToday
-                            ? 'Daily limit reached. You can take 1 free audio call per day. Available tomorrow!'
-                            : `Start ${durationMinutes}-minute free audio call`
+                              ? 'You have already used your 1-time free audio call with this expert.'
+                              : hasUsedToday
+                                ? 'Daily limit reached. You can take 1 free audio call per day. Available tomorrow!'
+                                : `Start ${durationMinutes}-minute free audio call`
                         }
-                        className={`flex-1 px-3 py-2 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 ${
-                          isAvailableToday
-                            ? 'bg-primary text-background hover:bg-primary-light cursor-pointer'
-                            : 'bg-surface-variant text-on-surface-variant opacity-60 cursor-not-allowed'
-                        }`}
+                        className={`flex-1 px-3 py-2 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 ${isAvailableToday
+                          ? 'bg-primary text-background hover:bg-primary-light cursor-pointer'
+                          : 'bg-surface-variant text-on-surface-variant opacity-60 cursor-not-allowed'
+                          }`}
                       >
                         <Phone size={13} />
                         <span>
                           {!isAudioEnabled
                             ? 'Not Available Now'
-                            : startingCallId === expert._id 
-                            ? 'Connecting Call...' 
-                            : isClaimedWithExpert 
-                            ? 'Call Used' 
-                            : hasUsedToday 
-                            ? 'Available Tomorrow' 
-                            : `Call Free (${durationMinutes}m)`}
+                            : startingCallId === expert._id
+                              ? 'Connecting Call...'
+                              : isClaimedWithExpert
+                                ? 'Call Used'
+                                : hasUsedToday
+                                  ? 'Available Tomorrow'
+                                  : `Call Free (${durationMinutes}m)`}
                         </span>
                       </button>
                     </div>

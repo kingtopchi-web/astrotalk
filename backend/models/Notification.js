@@ -46,6 +46,7 @@ const notificationSchema = new mongoose.Schema({
       'refund_request',
       'payout_request',
       'payout_processed',
+      'payout_failed',
       'bank_verification_request',
       'bank_verified',
       'bank_rejected',
@@ -57,6 +58,9 @@ const notificationSchema = new mongoose.Schema({
       'expert_approved',
       'expert_rejected',
       'expert_reapproval',
+      'marketplace_product',
+      'user_registration',
+      'account_reactivation',
       'consultation_completed',
       'complaint_report',
       'system_alert',
@@ -96,5 +100,7 @@ const notificationSchema = new mongoose.Schema({
 });
 
 notificationSchema.index({ recipient: 1, recipientRole: 1, isRead: 1 });
+notificationSchema.index({ recipient: 1, isDeleted: 1, createdAt: -1 });
+notificationSchema.index({ recipientRole: 1, recipient: 1, isDeleted: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Notification', notificationSchema);

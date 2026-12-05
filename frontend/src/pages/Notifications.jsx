@@ -177,7 +177,10 @@ function Notifications() {
       case 'incoming_call':
         return <PhoneCall className="w-6 h-6 text-rose-500" />;
       case 'earnings_update':
+      case 'payout_processed':
         return <TrendingUp className="w-6 h-6 text-emerald-500" />;
+      case 'payout_failed':
+        return <AlertTriangle className="w-6 h-6 text-rose-500" />;
       case 'upcoming_session':
         return <Clock className="w-6 h-6 text-cyan-500" />;
       case 'expert_registration':

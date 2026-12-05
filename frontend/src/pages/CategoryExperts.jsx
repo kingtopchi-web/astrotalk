@@ -9,6 +9,8 @@ import { createSocket } from '../utils/socket';
 import { isExpertServiceAvailable } from '../utils/serviceAvailability';
 import { getCachedUserLocation, requestUserLocation } from '../utils/userLocation';
 import { safeNavigateBack } from '../utils/navigation';
+import { useCall } from '../context/CallContext';
+import { isSelfExpert, SELF_CONSULTATION_MESSAGE, ACTIVE_CALL_BLOCK_MESSAGE } from '../utils/selfExpertCheck';
 import {
   Search,
   Star,
@@ -176,6 +178,7 @@ export default function CategoryExperts() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { activeCall } = useCall();
 
   const [categories, setCategories] = useState([]);
   const [subCategories, setSubCategories] = useState([]);
@@ -216,12 +219,12 @@ export default function CategoryExperts() {
           setFreeDurationMinutes(cfg.freeChatDurationMinutes);
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
   }, [user]);
 
   const isFreeChatEnabled = freeChatStatus ? freeChatStatus.enableFreeChat !== false : true;
   const isExpertFreeEligible = (expertId) => {
-    if (user && user._id && (user._id === expertId || user._id.toString() === expertId.toString())) return false;
+    if (isSelfExpert(user, expertId)) return false;
     if (!isFreeChatEnabled) return false;
     // Check if user has used their daily 1-free call today
     const hasUsedToday = Boolean(freeChatStatus?.hasUsedToday);
@@ -239,6 +242,14 @@ export default function CategoryExperts() {
     const token = localStorage.getItem('token');
     if (!token) {
       navigate('/login');
+      return;
+    }
+    if (activeCall?.consultationId) {
+      alert(ACTIVE_CALL_BLOCK_MESSAGE);
+      return;
+    }
+    if (isSelfExpert(user, expert)) {
+      alert(SELF_CONSULTATION_MESSAGE);
       return;
     }
 
@@ -438,7 +449,7 @@ export default function CategoryExperts() {
         try {
           const u = JSON.parse(localStorage.getItem('user'));
           userRole = u?.role;
-        } catch (e) {}
+        } catch (e) { }
       }
       if (userRole && userRole !== 'USER' && userRole !== 'EXPERT') return;
 
@@ -449,7 +460,7 @@ export default function CategoryExperts() {
         if (Array.isArray(res.data)) {
           setSavedExpertIds(new Set(res.data.map(exp => (typeof exp === 'object' ? exp._id : exp))));
         }
-      } catch {}
+      } catch { }
     };
     fetchSaved();
   }, [user]);
@@ -467,7 +478,7 @@ export default function CategoryExperts() {
       try {
         const u = JSON.parse(localStorage.getItem('user'));
         userRole = u?.role;
-      } catch (e) {}
+      } catch (e) { }
     }
     if (userRole && userRole !== 'USER' && userRole !== 'EXPERT') return;
 
@@ -614,7 +625,7 @@ export default function CategoryExperts() {
 
       <main className="flex-1 w-full pt-20 md:pt-24 pb-16">
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-5 lg:px-6">
-          
+
           {/* Top-Left Back Button (Breadcrumb text removed) */}
           <div className="flex items-center mb-4 sm:mb-6">
             <button
@@ -721,444 +732,439 @@ export default function CategoryExperts() {
           {(activeSubCategory !== null || (!loadingSubCategories && subCategories.length === 0) || activeCategoryId === 'all') && (
             <>
 
-          {/* Dynamic Search Toolbar (Search Only) */}
-          <div className="bg-surface-card rounded-2xl border border-border p-3 sm:p-4 mb-6 shadow-xs">
-            <div className="relative w-full">
-              <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Search in ${currentCategory ? currentCategory.name : 'experts'} by name, specialty...`}
-                className="w-full pl-10 pr-10 py-2.5 sm:py-3 bg-surface-muted border border-border rounded-xl text-xs sm:text-sm text-on-background placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all font-medium"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-background cursor-pointer p-1 rounded-lg hover:bg-surface"
-                  title="Clear search"
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Section Header with count */}
-          <div className="flex items-center justify-between mb-4 sm:mb-5">
-            <div className="flex items-center gap-2">
-              <h2 className="font-heading font-bold text-lg sm:text-xl text-on-background">
-                {activeSubCategoryObj
-                  ? `${activeSubCategoryObj.name} Experts`
-                  : currentCategory
-                  ? `${currentCategory.name} Experts`
-                  : 'All Experts'}
-              </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
-                {filteredExperts.length}
-              </span>
-            </div>
-          </div>
-
-          {/* Experts Grid */}
-          {loadingExperts ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                <div key={n} className="bg-surface-card rounded-2xl p-5 border border-border shadow-xs animate-pulse">
-                  <div className="w-20 h-20 bg-surface-muted rounded-full mx-auto mb-3" />
-                  <div className="h-4 bg-surface-muted rounded w-3/4 mx-auto mb-2" />
-                  <div className="h-3 bg-surface-muted rounded w-1/2 mx-auto mb-3" />
-                  <div className="h-9 bg-surface-muted rounded-xl w-full" />
+              {/* Dynamic Search Toolbar (Search Only) */}
+              <div className="bg-surface-card rounded-2xl border border-border p-3 sm:p-4 mb-6 shadow-xs">
+                <div className="relative w-full">
+                  <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={`Search in ${currentCategory ? currentCategory.name : 'experts'} by name, specialty...`}
+                    className="w-full pl-10 pr-10 py-2.5 sm:py-3 bg-surface-muted border border-border rounded-xl text-xs sm:text-sm text-on-background placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all font-medium"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-background cursor-pointer p-1 rounded-lg hover:bg-surface"
+                      title="Clear search"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
                 </div>
-              ))}
-            </div>
-          ) : filteredExperts.length === 0 ? (
-            <div className="bg-surface-card border border-border rounded-3xl p-8 sm:p-14 text-center text-on-surface-variant flex flex-col items-center justify-center max-w-xl mx-auto shadow-xs">
-              <span className="material-symbols-outlined text-5xl mb-3 text-on-surface-variant/50">person_search</span>
-              <h3 className="font-heading font-bold text-lg sm:text-xl text-on-background mb-1">
-                No experts found
-              </h3>
-              <p className="text-xs sm:text-sm text-on-surface-variant max-w-md mb-5 leading-relaxed">
-                {hasActiveFilters
-                  ? 'We could not find any experts matching your active filters. Try adjusting your search query, country, or language selection.'
-                  : 'No verified experts are currently listed under this category or sub-category. Please check back soon or browse other categories.'}
-              </p>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="px-5 py-2.5 bg-primary text-background rounded-full font-bold text-xs sm:text-sm hover:opacity-90 transition-opacity cursor-pointer shadow-xs flex items-center gap-1.5"
-                >
-                  <RotateCcw size={14} /> Clear Filters & View All
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
-              {filteredExperts.map((expert) => {
-                const isOnline = expert.onlineStatus === 'online';
-                return (
-                  <div
-                    key={expert._id}
-                    onClick={() => navigate(`/expert/${expert._id}`)}
-                    className="bg-surface-card rounded-2xl border border-border hover:border-primary/50 shadow-xs hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col relative group cursor-pointer"
-                  >
-                    {/* Top Bar: Heart on left, Status Badge on right */}
-                    <div className="flex items-center justify-between px-3.5 pt-3 pb-1 w-full">
-                      <button
-                        type="button"
-                        onClick={(e) => handleToggleSave(expert._id, e)}
-                        aria-label="Save expert"
-                        title={savedExpertIds.has(expert._id) ? "Remove from saved" : "Save expert"}
-                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 z-10 cursor-pointer ${
-                          savedExpertIds.has(expert._id)
-                            ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-500 border border-rose-200 dark:border-rose-800'
-                            : 'text-slate-400 dark:text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-50/80 dark:hover:bg-slate-800/80'
-                        }`}
+              </div>
+
+              {/* Section Header with count */}
+              <div className="flex items-center justify-between mb-4 sm:mb-5">
+                <div className="flex items-center gap-2">
+                  <h2 className="font-heading font-bold text-lg sm:text-xl text-on-background">
+                    {activeSubCategoryObj
+                      ? `${activeSubCategoryObj.name} Experts`
+                      : currentCategory
+                        ? `${currentCategory.name} Experts`
+                        : 'All Experts'}
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
+                    {filteredExperts.length}
+                  </span>
+                </div>
+              </div>
+
+              {/* Experts Grid */}
+              {loadingExperts ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                    <div key={n} className="bg-surface-card rounded-2xl p-5 border border-border shadow-xs animate-pulse">
+                      <div className="w-20 h-20 bg-surface-muted rounded-full mx-auto mb-3" />
+                      <div className="h-4 bg-surface-muted rounded w-3/4 mx-auto mb-2" />
+                      <div className="h-3 bg-surface-muted rounded w-1/2 mx-auto mb-3" />
+                      <div className="h-9 bg-surface-muted rounded-xl w-full" />
+                    </div>
+                  ))}
+                </div>
+              ) : filteredExperts.length === 0 ? (
+                <div className="bg-surface-card border border-border rounded-3xl p-8 sm:p-14 text-center text-on-surface-variant flex flex-col items-center justify-center max-w-xl mx-auto shadow-xs">
+                  <span className="material-symbols-outlined text-5xl mb-3 text-on-surface-variant/50">person_search</span>
+                  <h3 className="font-heading font-bold text-lg sm:text-xl text-on-background mb-1">
+                    No experts found
+                  </h3>
+                  <p className="text-xs sm:text-sm text-on-surface-variant max-w-md mb-5 leading-relaxed">
+                    {hasActiveFilters
+                      ? 'We could not find any experts matching your active filters. Try adjusting your search query, country, or language selection.'
+                      : 'No verified experts are currently listed under this category or sub-category. Please check back soon or browse other categories.'}
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="px-5 py-2.5 bg-primary text-background rounded-full font-bold text-xs sm:text-sm hover:opacity-90 transition-opacity cursor-pointer shadow-xs flex items-center gap-1.5"
+                    >
+                      <RotateCcw size={14} /> Clear Filters & View All
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+                  {filteredExperts.map((expert) => {
+                    const isOnline = expert.onlineStatus === 'online';
+                    return (
+                      <div
+                        key={expert._id}
+                        onClick={() => navigate(`/expert/${expert._id}`)}
+                        className="bg-surface-card rounded-2xl border border-border hover:border-primary/50 shadow-xs hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col relative group cursor-pointer"
                       >
-                        <Heart
-                          size={17}
-                          strokeWidth={2}
-                          className={`transition-transform duration-200 hover:scale-115 active:scale-90 ${
-                            savedExpertIds.has(expert._id) ? 'fill-rose-500 text-rose-500' : ''
-                          }`}
-                        />
-                      </button>
-
-                      {/* Online/Offline Status Badge */}
-                      <div className={`px-2.5 sm:px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs border transition-all ${
-                        isOnline 
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400' 
-                          : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400'
-                      }`}>
-                        <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                          isOnline 
-                            ? 'bg-emerald-500 ring-2 ring-emerald-400/50 animate-pulse' 
-                            : 'bg-rose-500 ring-2 ring-rose-400/40'
-                        }`}></div>
-                        <span className="text-[11px] sm:text-xs font-black uppercase tracking-wider">
-                          {isOnline ? 'Online' : 'Offline'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="p-3 sm:p-3.5 pt-1 flex flex-col relative flex-1">
-                      {/* Top Row: Avatar on Left, Info & Badges on Right */}
-                      <div className="flex items-start gap-2.5 sm:gap-3 mb-2 w-full">
-                        {/* Avatar */}
-                        <div className="relative shrink-0 mt-0.5">
-                          <img
-                            className="w-15 h-15 sm:w-16 sm:h-16 rounded-full object-cover border-2 border-white ring-2 ring-primary/80 shadow-md relative z-10"
-                            alt={expert.name}
-                            src={expert.profileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(expert.name)}&background=FFD700&color=000&font-size=0.33&bold=true`}
-                            onError={(e) => {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(expert.name)}&background=FFD700&color=000&font-size=0.33&bold=true`;
-                            }}
-                          />
-                          {expert.isVerified && (
-                            <div className="absolute bottom-0 right-0 bg-background rounded-full p-0.5 z-20 shadow-xs text-primary">
-                              <ShieldCheck size={13} className="fill-primary text-background" />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Text Info & Badges on Right */}
-                        <div className="flex-1 min-w-0 text-left">
-                          {/* Row 1: Name */}
-                          <h3 className="font-heading font-extrabold text-base sm:text-lg text-on-background group-hover:text-primary transition-colors truncate leading-tight">
-                            {expert.name}
-                          </h3>
-
-                          {/* Row 2: Specialty on Left, Language Badge on Right (fills upper space) */}
-                          <div className="flex items-center justify-between gap-1.5 mt-0.5 w-full">
-                            <p className="font-body text-xs font-bold text-primary truncate min-w-0">
-                              {expert.subCategoryId?.name || expert.category?.name || expert.specialty || 'Professional Consultant'}
-                            </p>
-
-                            {/* [ 🌐 Language ] complete text in upper space */}
-                            <span 
-                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-border/70 shrink-0 ml-auto whitespace-nowrap"
-                              title={Array.isArray(expert.languages) && expert.languages.length > 0 ? expert.languages.join(', ') : 'English, Hindi'}
-                            >
-                              <Globe size={9} className="text-amber-500 shrink-0" />
-                              <span>
-                                {Array.isArray(expert.languages) && expert.languages.length > 0 
-                                  ? expert.languages.join(', ') 
-                                  : 'English, Hindi'}
-                              </span>
-                            </span>
-                          </div>
-
-                          {/* Row 3: Rating & Experience on Left, Country on Right (fills space next to Exp.) */}
-                          <div className="flex items-center justify-between gap-1.5 text-xs mt-1 w-full">
-                            <div className="flex items-center flex-wrap gap-1.5 min-w-0">
-                              <div className="flex items-center gap-1 bg-warning/15 text-warning px-1.5 py-0.5 rounded-full font-bold shrink-0">
-                                <Star size={11} className="fill-warning text-warning" />
-                                <span className="text-[11px] sm:text-xs">{expert.rating || '4.9'}</span>
-                              </div>
-                              <span className="text-on-surface-variant text-[10.5px] font-medium shrink-0">
-                                ({expert.reviewsCount || 0})
-                              </span>
-                              <span className="text-on-surface-variant/40 shrink-0">•</span>
-                              <span className="text-[11px] font-semibold text-on-surface-variant truncate">
-                                {expert.experience ? `${expert.experience} Yrs Exp.` : 'Verified'}
-                              </span>
-                            </div>
-
-                            {/* [ 📍 Country ] directly in space next to Exp. (below Language) */}
-                            <div className="flex items-center gap-1 shrink-0 ml-auto">
-                              {expert.country && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-border/70 shrink-0">
-                                  <MapPin size={9} className="text-primary shrink-0" />
-                                  <span className="truncate max-w-[90px]">{expert.country}</span>
-                                </span>
-                              )}
-                              {typeof expert.distanceKm === 'number' && (
-                                <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200/60" title={`Distance: ${expert.distanceKm} KM`}>
-                                  <MapPin size={9} className="text-emerald-600 shrink-0" />
-                                  <span>{Math.round(expert.distanceKm)} km</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Dynamic Consultation Rates */}
-                      <div className="grid grid-cols-3 gap-1 w-full mb-2.5 py-1.5 px-1 bg-surface-muted rounded-xl border border-border/70 text-center">
-                        <div className="flex flex-col items-center justify-center py-0.5">
-                          <span className="text-[10px] text-on-surface-variant font-medium flex items-center justify-center gap-0.5">
-                            <MessageCircle size={10} className="text-primary shrink-0" /> Chat
-                          </span>
-                          <span className="text-xs font-bold text-on-background mt-0.5 flex items-baseline justify-center">
-                            ₹{Math.max(5, expert.rates?.chat > 0 ? expert.rates.chat : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 5))}
-                            <span className="text-[9px] font-normal text-on-surface-variant ml-0.5">/m</span>
-                          </span>
-                        </div>
-                        <div className={`flex flex-col items-center justify-center py-0.5 border-x border-border/60 relative ${isExpertFreeEligible(expert._id) ? 'bg-emerald-500/10 dark:bg-emerald-500/15 rounded-lg' : ''}`}>
-                          <span className="text-[10px] text-on-surface-variant font-medium flex items-center justify-center gap-0.5">
-                            <Phone size={10} className={isExpertFreeEligible(expert._id) ? "text-emerald-500 shrink-0 font-bold" : "text-success shrink-0"} /> Voice Call
-                          </span>
-                          {isExpertFreeEligible(expert._id) ? (
-                            <div className="flex items-center justify-center gap-1 mt-0.5">
-                              <span className="text-[11px] line-through text-rose-500 dark:text-rose-400 font-black decoration-rose-600 dark:decoration-rose-400 decoration-2">
-                                ₹{Math.max(10, expert.rates?.audio > 0 ? expert.rates.audio : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 10))}
-                              </span>
-                              <span className="text-xs font-black text-emerald-500 tracking-tight animate-pulse">
-                                FREE
-                              </span>
-                              <span className="text-[8.5px] font-bold text-emerald-600 dark:text-emerald-400">
-                                ({freeDurationMinutes || 1}m)
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-xs font-bold text-on-background mt-0.5 flex items-baseline justify-center">
-                              ₹{Math.max(10, expert.rates?.audio > 0 ? expert.rates.audio : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 10))}
-                              <span className="text-[9px] font-normal text-on-surface-variant ml-0.5">/m</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-col items-center justify-center py-0.5">
-                          <span className="text-[10px] text-on-surface-variant font-medium flex items-center justify-center gap-0.5">
-                            <Video size={10} className="text-warning shrink-0" /> Video
-                          </span>
-                          <span className="text-xs font-bold text-on-background mt-0.5 flex items-baseline justify-center">
-                            ₹{Math.max(20, expert.rates?.video > 0 ? expert.rates.video : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 20))}
-                            <span className="text-[9px] font-normal text-on-surface-variant ml-0.5">/m</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Offline Schedule Banner */}
-                      {!isOnline && (
-                        <div className="w-full mb-2 px-2.5 py-1.5 rounded-xl bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 flex items-center justify-between text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <Clock size={12} className="text-amber-500 shrink-0" />
-                            <span className="truncate">Schedule: {getExpertScheduleText(expert)}</span>
-                          </div>
-                          <span className="text-[9.5px] uppercase tracking-wider font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
-                            Offline
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Action Buttons */}
-                      {isOnline ? (
-                        <div className="mt-auto w-full grid grid-cols-3 gap-1.5">
-                          {isExpertServiceAvailable(expert, 'chat') ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigate(`/expert/${expert._id}?action=chat`);
-                              }}
-                              className="flex items-center justify-center gap-1 py-2 px-1 bg-surface hover:bg-primary/10 border border-border text-on-background hover:text-primary hover:border-primary/50 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap"
-                              title="Chat with Expert"
-                            >
-                              <MessageCircle size={13} className="text-primary shrink-0" />
-                              <span>Chat</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              title="Chat - Not Available Now"
-                              className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
-                            >
-                              <span className="flex items-center gap-0.5 line-through"><MessageCircle size={10} /> Chat</span>
-                              <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
-                            </button>
-                          )}
-
-                          {isExpertServiceAvailable(expert, 'audio') ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleVoiceCallClick(expert);
-                              }}
-                              disabled={startingCallId === expert._id}
-                              className={`flex items-center justify-center gap-1 py-2 px-1 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap ${
-                                isExpertFreeEligible(expert._id)
-                                  ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs animate-pulse ring-1 ring-emerald-400/50'
-                                  : 'bg-surface hover:bg-emerald-500/10 border border-border text-on-background hover:text-emerald-500 hover:border-emerald-500/50'
+                        {/* Top Bar: Heart on left, Status Badge on right */}
+                        <div className="flex items-center justify-between px-3.5 pt-3 pb-1 w-full">
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleSave(expert._id, e)}
+                            aria-label="Save expert"
+                            title={savedExpertIds.has(expert._id) ? "Remove from saved" : "Save expert"}
+                            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 z-10 cursor-pointer ${savedExpertIds.has(expert._id)
+                              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-500 border border-rose-200 dark:border-rose-800'
+                              : 'text-slate-400 dark:text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-50/80 dark:hover:bg-slate-800/80'
                               }`}
-                              title={isExpertFreeEligible(expert._id) ? `Claim 1-Day Free Audio Call (${freeDurationMinutes || 1} min)` : "Voice Call with Expert"}
-                            >
-                              <Phone size={13} className={isExpertFreeEligible(expert._id) ? "text-white shrink-0" : "text-emerald-500 shrink-0"} />
-                              <span>{startingCallId === expert._id ? 'Connecting...' : isExpertFreeEligible(expert._id) ? 'Free Call' : 'Call'}</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              title="Audio Call - Not Available Now"
-                              className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
-                            >
-                              <span className="flex items-center gap-0.5 line-through"><Phone size={10} /> Call</span>
-                              <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
-                            </button>
+                          >
+                            <Heart
+                              size={17}
+                              strokeWidth={2}
+                              className={`transition-transform duration-200 hover:scale-115 active:scale-90 ${savedExpertIds.has(expert._id) ? 'fill-rose-500 text-rose-500' : ''
+                                }`}
+                            />
+                          </button>
+
+                          {/* Online/Offline Status Badge */}
+                          <div className={`px-2.5 sm:px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs border transition-all ${isOnline
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400'
+                            }`}>
+                            <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${isOnline
+                              ? 'bg-emerald-500 ring-2 ring-emerald-400/50 animate-pulse'
+                              : 'bg-rose-500 ring-2 ring-rose-400/40'
+                              }`}></div>
+                            <span className="text-[11px] sm:text-xs font-black uppercase tracking-wider">
+                              {isOnline ? 'Online' : 'Offline'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-3 sm:p-3.5 pt-1 flex flex-col relative flex-1">
+                          {/* Top Row: Avatar on Left, Info & Badges on Right */}
+                          <div className="flex items-start gap-2.5 sm:gap-3 mb-2 w-full">
+                            {/* Avatar */}
+                            <div className="relative shrink-0 mt-0.5">
+                              <img
+                                className="w-15 h-15 sm:w-16 sm:h-16 rounded-full object-cover border-2 border-white ring-2 ring-primary/80 shadow-md relative z-10"
+                                alt={expert.name}
+                                src={expert.profileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(expert.name)}&background=FFD700&color=000&font-size=0.33&bold=true`}
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(expert.name)}&background=FFD700&color=000&font-size=0.33&bold=true`;
+                                }}
+                              />
+                              {expert.isVerified && (
+                                <div className="absolute bottom-0 right-0 bg-background rounded-full p-0.5 z-20 shadow-xs text-primary">
+                                  <ShieldCheck size={13} className="fill-primary text-background" />
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Text Info & Badges on Right */}
+                            <div className="flex-1 min-w-0 text-left">
+                              {/* Row 1: Name */}
+                              <h3 className="font-heading font-extrabold text-base sm:text-lg text-on-background group-hover:text-primary transition-colors truncate leading-tight">
+                                {expert.name}
+                              </h3>
+
+                              {/* Row 2: Specialty on Left, Language Badge on Right (fills upper space) */}
+                              <div className="flex items-center justify-between gap-1.5 mt-0.5 w-full">
+                                <p className="font-body text-xs font-bold text-primary truncate min-w-0">
+                                  {expert.subCategoryId?.name || expert.category?.name || expert.specialty || 'Professional Consultant'}
+                                </p>
+
+                                {/* [ 🌐 Language ] complete text in upper space */}
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-border/70 shrink-0 ml-auto whitespace-nowrap"
+                                  title={Array.isArray(expert.languages) && expert.languages.length > 0 ? expert.languages.join(', ') : 'English, Hindi'}
+                                >
+                                  <Globe size={9} className="text-amber-500 shrink-0" />
+                                  <span>
+                                    {Array.isArray(expert.languages) && expert.languages.length > 0
+                                      ? expert.languages.join(', ')
+                                      : 'English, Hindi'}
+                                  </span>
+                                </span>
+                              </div>
+
+                              {/* Row 3: Rating & Experience on Left, Country on Right (fills space next to Exp.) */}
+                              <div className="flex items-center justify-between gap-1.5 text-xs mt-1 w-full">
+                                <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                                  <div className="flex items-center gap-1 bg-warning/15 text-warning px-1.5 py-0.5 rounded-full font-bold shrink-0">
+                                    <Star size={11} className="fill-warning text-warning" />
+                                    <span className="text-[11px] sm:text-xs">{expert.rating || '4.9'}</span>
+                                  </div>
+                                  <span className="text-on-surface-variant text-[10.5px] font-medium shrink-0">
+                                    ({expert.reviewsCount || 0})
+                                  </span>
+                                  <span className="text-on-surface-variant/40 shrink-0">•</span>
+                                  <span className="text-[11px] font-semibold text-on-surface-variant truncate">
+                                    {expert.experience ? `${expert.experience} Yrs Exp.` : 'Verified'}
+                                  </span>
+                                </div>
+
+                                {/* [ 📍 Country ] directly in space next to Exp. (below Language) */}
+                                <div className="flex items-center gap-1 shrink-0 ml-auto">
+                                  {expert.country && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-700 bg-slate-100 dark:text-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-border/70 shrink-0">
+                                      <MapPin size={9} className="text-primary shrink-0" />
+                                      <span className="truncate max-w-[90px]">{expert.country}</span>
+                                    </span>
+                                  )}
+                                  {typeof expert.distanceKm === 'number' && (
+                                    <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200/60" title={`Distance: ${expert.distanceKm} KM`}>
+                                      <MapPin size={9} className="text-emerald-600 shrink-0" />
+                                      <span>{Math.round(expert.distanceKm)} km</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Dynamic Consultation Rates */}
+                          <div className="grid grid-cols-3 gap-1 w-full mb-2.5 py-1.5 px-1 bg-surface-muted rounded-xl border border-border/70 text-center">
+                            <div className="flex flex-col items-center justify-center py-0.5">
+                              <span className="text-[10px] text-on-surface-variant font-medium flex items-center justify-center gap-0.5">
+                                <MessageCircle size={10} className="text-primary shrink-0" /> Chat
+                              </span>
+                              <span className="text-xs font-bold text-on-background mt-0.5 flex items-baseline justify-center">
+                                ₹{Math.max(5, expert.rates?.chat > 0 ? expert.rates.chat : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 5))}
+                                <span className="text-[9px] font-normal text-on-surface-variant ml-0.5">/m</span>
+                              </span>
+                            </div>
+                            <div className={`flex flex-col items-center justify-center py-0.5 border-x border-border/60 relative ${isExpertFreeEligible(expert._id) ? 'bg-emerald-500/10 dark:bg-emerald-500/15 rounded-lg' : ''}`}>
+                              <span className="text-[10px] text-on-surface-variant font-medium flex items-center justify-center gap-0.5">
+                                <Phone size={10} className={isExpertFreeEligible(expert._id) ? "text-emerald-500 shrink-0 font-bold" : "text-success shrink-0"} /> Voice Call
+                              </span>
+                              {isExpertFreeEligible(expert._id) ? (
+                                <div className="flex items-center justify-center gap-1 mt-0.5">
+                                  <span className="text-[11px] line-through text-rose-500 dark:text-rose-400 font-black decoration-rose-600 dark:decoration-rose-400 decoration-2">
+                                    ₹{Math.max(10, expert.rates?.audio > 0 ? expert.rates.audio : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 10))}
+                                  </span>
+                                  <span className="text-xs font-black text-emerald-500 tracking-tight animate-pulse">
+                                    FREE
+                                  </span>
+                                  <span className="text-[8.5px] font-bold text-emerald-600 dark:text-emerald-400">
+                                    ({freeDurationMinutes || 1}m)
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-xs font-bold text-on-background mt-0.5 flex items-baseline justify-center">
+                                  ₹{Math.max(10, expert.rates?.audio > 0 ? expert.rates.audio : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 10))}
+                                  <span className="text-[9px] font-normal text-on-surface-variant ml-0.5">/m</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-col items-center justify-center py-0.5">
+                              <span className="text-[10px] text-on-surface-variant font-medium flex items-center justify-center gap-0.5">
+                                <Video size={10} className="text-warning shrink-0" /> Video
+                              </span>
+                              <span className="text-xs font-bold text-on-background mt-0.5 flex items-baseline justify-center">
+                                ₹{Math.max(20, expert.rates?.video > 0 ? expert.rates.video : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 20))}
+                                <span className="text-[9px] font-normal text-on-surface-variant ml-0.5">/m</span>
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Offline Schedule Banner */}
+                          {!isOnline && (
+                            <div className="w-full mb-2 px-2.5 py-1.5 rounded-xl bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 flex items-center justify-between text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Clock size={12} className="text-amber-500 shrink-0" />
+                                <span className="truncate">Schedule: {getExpertScheduleText(expert)}</span>
+                              </div>
+                              <span className="text-[9.5px] uppercase tracking-wider font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
+                                Offline
+                              </span>
+                            </div>
                           )}
 
-                          {isExpertServiceAvailable(expert, 'video') ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigate(`/expert/${expert._id}?action=video`);
-                              }}
-                              className="flex items-center justify-center gap-1 py-2 px-1 bg-primary hover:bg-primary/90 text-background rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 shadow-xs touch-manipulation whitespace-nowrap"
-                              title="Video Call with Expert"
-                            >
-                              <Video size={13} className="shrink-0" />
-                              <span>Video</span>
-                            </button>
+                          {/* Action Buttons */}
+                          {isOnline ? (
+                            <div className="mt-auto w-full grid grid-cols-3 gap-1.5">
+                              {isExpertServiceAvailable(expert, 'chat') ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/expert/${expert._id}?action=chat`);
+                                  }}
+                                  className="flex items-center justify-center gap-1 py-2 px-1 bg-surface hover:bg-primary/10 border border-border text-on-background hover:text-primary hover:border-primary/50 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap"
+                                  title="Chat with Expert"
+                                >
+                                  <MessageCircle size={13} className="text-primary shrink-0" />
+                                  <span>Chat</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Chat - Not Available Now"
+                                  className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
+                                >
+                                  <span className="flex items-center gap-0.5 line-through"><MessageCircle size={10} /> Chat</span>
+                                  <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
+                                </button>
+                              )}
+
+                              {isExpertServiceAvailable(expert, 'audio') ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleVoiceCallClick(expert);
+                                  }}
+                                  disabled={startingCallId === expert._id}
+                                  className={`flex items-center justify-center gap-1 py-2 px-1 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap ${isExpertFreeEligible(expert._id)
+                                    ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs animate-pulse ring-1 ring-emerald-400/50'
+                                    : 'bg-surface hover:bg-emerald-500/10 border border-border text-on-background hover:text-emerald-500 hover:border-emerald-500/50'
+                                    }`}
+                                  title={isExpertFreeEligible(expert._id) ? `Claim 1-Day Free Audio Call (${freeDurationMinutes || 1} min)` : "Voice Call with Expert"}
+                                >
+                                  <Phone size={13} className={isExpertFreeEligible(expert._id) ? "text-white shrink-0" : "text-emerald-500 shrink-0"} />
+                                  <span>{startingCallId === expert._id ? 'Connecting...' : isExpertFreeEligible(expert._id) ? 'Free Call' : 'Call'}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Audio Call - Not Available Now"
+                                  className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
+                                >
+                                  <span className="flex items-center gap-0.5 line-through"><Phone size={10} /> Call</span>
+                                  <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
+                                </button>
+                              )}
+
+                              {isExpertServiceAvailable(expert, 'video') ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/expert/${expert._id}?action=video`);
+                                  }}
+                                  className="flex items-center justify-center gap-1 py-2 px-1 bg-primary hover:bg-primary/90 text-background rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 shadow-xs touch-manipulation whitespace-nowrap"
+                                  title="Video Call with Expert"
+                                >
+                                  <Video size={13} className="shrink-0" />
+                                  <span>Video</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Video Call - Not Available Now"
+                                  className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
+                                >
+                                  <span className="flex items-center gap-0.5 line-through"><Video size={10} /> Video</span>
+                                  <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
+                                </button>
+                              )}
+                            </div>
                           ) : (
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              title="Video Call - Not Available Now"
-                              className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
-                            >
-                              <span className="flex items-center gap-0.5 line-through"><Video size={10} /> Video</span>
-                              <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
-                            </button>
+                            <div className="mt-auto w-full grid grid-cols-3 gap-1.5">
+                              {isExpertServiceAvailable(expert, 'chat') ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/expert/${expert._id}?action=chat`);
+                                  }}
+                                  className="flex items-center justify-center gap-1 py-2 px-1 bg-surface hover:bg-primary/10 border border-border text-on-background hover:text-primary hover:border-primary/50 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap"
+                                  title="Chat with Expert"
+                                >
+                                  <MessageCircle size={13} className="text-primary shrink-0" />
+                                  <span>Chat</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Chat - Not Available Now"
+                                  className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
+                                >
+                                  <span className="flex items-center gap-0.5 line-through"><MessageCircle size={10} /> Chat</span>
+                                  <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
+                                </button>
+                              )}
+
+                              {isExpertServiceAvailable(expert, 'audio') ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openAppointmentModal(expert, 'call');
+                                  }}
+                                  className="flex items-center justify-center gap-1 py-2 px-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-xs transition-colors cursor-pointer active:scale-95 shadow-sm touch-manipulation whitespace-nowrap"
+                                  title="Schedule Call Appointment / अपॉइंटमेंट बुक करें"
+                                >
+                                  <Calendar size={13} className="shrink-0" />
+                                  <span>Schedule</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Audio Call - Not Available Now"
+                                  className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
+                                >
+                                  <span className="flex items-center gap-0.5 line-through"><Phone size={10} /> Call</span>
+                                  <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
+                                </button>
+                              )}
+
+                              {isExpertServiceAvailable(expert, 'video') ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openAppointmentModal(expert, 'video');
+                                  }}
+                                  className="flex items-center justify-center gap-1 py-2 px-1 bg-surface hover:bg-amber-500/10 border border-amber-500/40 text-on-background hover:text-amber-600 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap"
+                                  title="Schedule Video Call Appointment"
+                                >
+                                  <Video size={13} className="text-amber-500 shrink-0" />
+                                  <span>Video</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Video Call - Not Available Now"
+                                  className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
+                                >
+                                  <span className="flex items-center gap-0.5 line-through"><Video size={10} /> Video</span>
+                                  <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      ) : (
-                        <div className="mt-auto w-full grid grid-cols-3 gap-1.5">
-                          {isExpertServiceAvailable(expert, 'chat') ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigate(`/expert/${expert._id}?action=chat`);
-                              }}
-                              className="flex items-center justify-center gap-1 py-2 px-1 bg-surface hover:bg-primary/10 border border-border text-on-background hover:text-primary hover:border-primary/50 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap"
-                              title="Chat with Expert"
-                            >
-                              <MessageCircle size={13} className="text-primary shrink-0" />
-                              <span>Chat</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              title="Chat - Not Available Now"
-                              className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
-                            >
-                              <span className="flex items-center gap-0.5 line-through"><MessageCircle size={10} /> Chat</span>
-                              <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
-                            </button>
-                          )}
-
-                          {isExpertServiceAvailable(expert, 'audio') ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openAppointmentModal(expert, 'call');
-                              }}
-                              className="flex items-center justify-center gap-1 py-2 px-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-xs transition-colors cursor-pointer active:scale-95 shadow-sm touch-manipulation whitespace-nowrap"
-                              title="Schedule Call Appointment / अपॉइंटमेंट बुक करें"
-                            >
-                              <Calendar size={13} className="shrink-0" />
-                              <span>Schedule</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              title="Audio Call - Not Available Now"
-                              className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
-                            >
-                              <span className="flex items-center gap-0.5 line-through"><Phone size={10} /> Call</span>
-                              <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
-                            </button>
-                          )}
-
-                          {isExpertServiceAvailable(expert, 'video') ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openAppointmentModal(expert, 'video');
-                              }}
-                              className="flex items-center justify-center gap-1 py-2 px-1 bg-surface hover:bg-amber-500/10 border border-amber-500/40 text-on-background hover:text-amber-600 rounded-xl font-bold text-xs transition-colors cursor-pointer active:scale-95 touch-manipulation whitespace-nowrap"
-                              title="Schedule Video Call Appointment"
-                            >
-                              <Video size={13} className="text-amber-500 shrink-0" />
-                              <span>Video</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              title="Video Call - Not Available Now"
-                              className="flex flex-col items-center justify-center py-1 px-1 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 rounded-xl font-bold text-[10px] leading-tight cursor-not-allowed opacity-75 select-none"
-                            >
-                              <span className="flex items-center gap-0.5 line-through"><Video size={10} /> Video</span>
-                              <span className="text-[7.5px] font-semibold text-rose-500 whitespace-nowrap">Not Available Now</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
 
         </div>
       </main>

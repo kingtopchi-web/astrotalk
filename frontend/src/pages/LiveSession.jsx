@@ -45,6 +45,29 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [toastMsg, setToastMsg] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showGiftToast = (icon, text, durationMs = 3000) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToastMsg({ icon, text });
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const sendQuickGift = (icon, label) => {
+    setShowGiftTray(false);
+    showGiftToast(icon, 'Sent!', 2200);
+    if (socketRef.current) {
+      socketRef.current.emit('send_call_gift', {
+        roomId: consultationId,
+        icon,
+        label,
+        senderName: user?.name || 'Client'
+      });
+    }
+  };
   const [showEndModal, setShowEndModal] = useState(false);
   const [showGiftTray, setShowGiftTray] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -63,6 +86,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
 
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
+  const remoteStreamRef = useRef(null);
   const socketRef = useRef(null);
   const peerConnectionRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -160,19 +184,30 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
       const params = new URLSearchParams(window.location.search);
       const urlIncoming = params.get('incoming') === 'true';
       const expertShouldBeIncoming = actualIsExpert && !params.has('incoming');
-      const incomingFlag = actualIsExpert && (urlIncoming || expertShouldBeIncoming);
+
+      // Fetch video session status BEFORE deciding incoming vs already-accepted LIVE call
+      const statusRes = await axios.get(getApiUrl(`/video/sessions/${consultationId}/status`), {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      
+      let status = statusRes.data?.status || 'SCHEDULED';
+      const alreadyAcceptedOrLive =
+        status === 'LIVE' ||
+        status === 'EXPERT_JOINED' ||
+        Boolean(statusRes.data?.expertJoinedAt) ||
+        res.data?.status === 'ongoing';
+
+      const incomingFlag = actualIsExpert && !alreadyAcceptedOrLive && (urlIncoming || expertShouldBeIncoming);
 
       setConsultation(res.data);
       setRemoteUser(actualIsExpert ? res.data.user : res.data.expert);
       setIsIncoming(incomingFlag);
       setCallAccepted(!incomingFlag);
 
-      // Fetch video session status
-      const statusRes = await axios.get(getApiUrl(`/video/sessions/${consultationId}/status`), {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      
-      let status = statusRes.data?.status || 'SCHEDULED';
+      if (alreadyAcceptedOrLive && params.get('incoming') === 'true') {
+        const cleanType = params.get('type') || ((res.data?.type || '').toLowerCase() === 'video' ? 'video' : 'audio');
+        window.history.replaceState(null, '', `/live/${consultationId}?type=${cleanType}`);
+      }
       
       // If consultation or video session is completed or cancelled, do not ringing or accept
       if (res.data?.status === 'completed' || res.data?.status === 'cancelled' || status === 'COMPLETED' || status === 'USER_LEFT') {
@@ -249,7 +284,13 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
       } else {
          await axios.post(getApiUrl(`/video/sessions/${consultationId}/join`), {}, { headers: { Authorization: `Bearer ${token}` } }).catch(()=>{});
       }
+      setIsIncoming(false);
       setCallAccepted(true);
+      const cleanParams = new URLSearchParams(window.location.search);
+      if (cleanParams.get('incoming') === 'true') {
+        const cleanType = cleanParams.get('type') || (isAudioOnly ? 'audio' : 'video');
+        window.history.replaceState(null, '', `/live/${consultationId}?type=${cleanType}`);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -328,6 +369,14 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
     socket.on('remote_camera_toggle', (data) => {
       if (data && typeof data.camOn === 'boolean') {
         setRemoteCamOn(data.camOn);
+      }
+    });
+
+    socket.on('receive_call_gift', (data) => {
+      if (data?.icon) {
+        const sender = data.senderName || 'Client';
+        const giftLabel = data.label ? `${data.label}` : 'a gift';
+        showGiftToast(data.icon, `${sender} sent ${giftLabel}!`, 3500);
       }
     });
 
@@ -452,8 +501,8 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
             console.log("[WEBRTC] iceConnectionState:", peerConnection.iceConnectionState);
             if (peerConnection.iceConnectionState === 'connected' || peerConnection.iceConnectionState === 'completed') {
                 setIsConnected(true);
-            } else if (peerConnection.iceConnectionState === 'disconnected' || peerConnection.iceConnectionState === 'failed') {
-                console.warn("[WEBRTC] ICE connection lost!");
+            } else if (peerConnection.iceConnectionState === 'failed') {
+                console.warn("[WEBRTC] ICE connection failed!");
                 setErrorMsg('Network connection lost with the other user. The call has ended.');
                 setSessionStatus('ERROR');
             }
@@ -477,6 +526,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
 
         // Construct a remote stream robustly
         const remoteStream = new MediaStream();
+        remoteStreamRef.current = remoteStream;
         peerConnection.ontrack = (event) => {
           console.log("[WEBRTC] REMOTE TRACK RECEIVED", event.track.kind, event.track.id, event.track.readyState);
           
@@ -525,7 +575,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
            // When the other person is ready, if we are the expert, we create the offer to avoid collision.
            if (isExpert) {
              try {
-               const offer = await peerConnection.createOffer();
+               const offer = await peerConnection.createOffer({ iceRestart: true });
                console.log("[WEBRTC] OFFER CREATED from webrtc_ready", offer);
                await peerConnection.setLocalDescription(offer);
                console.log("[SIGNALING] SEND OFFER from webrtc_ready");
@@ -640,10 +690,27 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
     // to prevent disconnecting when sessionStatus changes to LIVE.
   }, [sessionStatus, consultationId, isExpert, isIncoming, callAccepted]);
 
+  // Re-attach local & remote media streams whenever view toggles between full-screen and minimized
+  useEffect(() => {
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      if (remoteVideoRef.current.srcObject !== remoteStreamRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteVideoRef.current.play().catch(() => {});
+    }
+    if (localVideoRef.current && localStreamRef.current) {
+      if (localVideoRef.current.srcObject !== localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      localVideoRef.current.play().catch(() => {});
+    }
+  }, [isMinimized, sessionStatus, isConnected]);
+
   // Timer & Heartbeat logic
   useEffect(() => {
-    if (sessionStatus !== 'LIVE') return;
-    const timer = setInterval(() => {
+    if (sessionStatus !== 'LIVE' && sessionStatus !== 'WAITING') return;
+
+    const timer = sessionStatus === 'LIVE' ? setInterval(() => {
       setSeconds(prev => {
         const next = prev + 1;
         // Pay-As-You-Go or Free Session Duration Check
@@ -661,9 +728,9 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
         }
         return next;
       });
-    }, 1000);
+    }, 1000) : null;
     
-    // Heartbeat
+    // Heartbeat (runs while waiting/ringing AND during live call)
     const heartbeat = setInterval(() => {
        const token = localStorage.getItem('token');
        axios.post(getApiUrl(`/video/sessions/${consultationId}/heartbeat`), {}, {
@@ -672,7 +739,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
     }, 15000);
     
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       clearInterval(heartbeat);
     };
   }, [sessionStatus, isExpert, userWalletBalance, maxAllowedSeconds]);
@@ -792,7 +859,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  if (sessionStatus === 'LOADING') {
+  if (sessionStatus === 'LOADING' && !isMinimized) {
     return <div className="flex h-screen items-center justify-center bg-slate-900 text-background">Loading Session...</div>;
   }
   
@@ -863,6 +930,14 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
         {/* Hidden video elements so WebRTC audio and tracks remain uninterrupted */}
         <video ref={remoteVideoRef} autoPlay playsInline className="hidden" />
         <video ref={localVideoRef} autoPlay playsInline muted className="hidden" />
+
+        {/* Minimized Call Gift / Reaction Toast */}
+        {toastMsg && (
+          <div className="mb-2 px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-white text-xs font-bold flex items-center gap-2 animate-bounce">
+            <span className="text-lg leading-none">{toastMsg.icon}</span>
+            <span className="truncate">{toastMsg.text || 'Gift received!'}</span>
+          </div>
+        )}
 
         <div className="flex items-center justify-between gap-2.5">
           {/* Avatar & Remote Info - Click to expand */}
@@ -962,8 +1037,8 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
 
   // Live or Joined Session
   return (
-    <div className="bg-slate-900 font-sans text-background antialiased flex flex-col min-h-screen">
-      <header className="fixed top-0 inset-x-0 z-50 bg-slate-900/90 backdrop-blur-xl border-b border-slate-800">
+    <div className="fixed inset-0 z-50 bg-slate-900 font-sans text-background antialiased flex flex-col h-[100dvh] overflow-hidden">
+      <header className="shrink-0 z-20 bg-slate-900/90 backdrop-blur-xl border-b border-slate-800">
         <div className="h-14 sm:h-16 px-3 sm:px-4 flex items-center justify-between">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {/* Kat / Minimize Button to view Home page without ending call */}
@@ -1031,7 +1106,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
 
       {isAudioOnly ? (
         /* SIMPLE CLEAN AUDIO CALL SCREEN */
-        <main className="flex flex-col relative w-full pt-16 sm:pt-20 pb-6 sm:pb-8 bg-slate-900 min-h-[calc(100dvh-3.5rem)] flex-1 justify-between">
+        <main className="flex flex-col relative w-full py-3 sm:py-6 bg-slate-900 flex-1 min-h-0 justify-between overflow-y-auto">
           {/* Hidden video elements so WebRTC audio streams remain actively playing */}
           <video ref={remoteVideoRef} autoPlay playsInline className="hidden" />
           <video ref={localVideoRef} autoPlay playsInline muted className="hidden" />
@@ -1084,7 +1159,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
               {toastMsg && (
                 <div className="mt-4 bg-black/80 text-white backdrop-blur-md px-5 py-2 rounded-full shadow-2xl flex items-center gap-2 border border-white/10 animate-bounce">
                   <span className="text-2xl">{toastMsg.icon}</span>
-                  <span className="text-xs font-bold">Sent!</span>
+                  <span className="text-xs font-bold">{toastMsg.text || 'Sent!'}</span>
                 </div>
               )}
             </div>
@@ -1137,10 +1212,10 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
         </main>
       ) : (
         /* STANDARD VIDEO CALL SCREEN */
-        <main className="flex flex-col relative w-full pt-14 sm:pt-16 pb-4 sm:pb-6 bg-slate-900 min-h-[calc(100dvh-3.5rem)]">
-          <div className="flex flex-col w-full max-w-5xl mx-auto px-2.5 sm:px-4 flex-1">
+        <main className="flex flex-col relative w-full py-3 sm:py-4 bg-slate-900 flex-1 min-h-0 overflow-hidden">
+          <div className="flex flex-col w-full max-w-5xl mx-auto px-2.5 sm:px-4 flex-1 min-h-0">
             
-            <div className="relative w-full rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-black h-[58vh] sm:h-[68vh] md:h-[72vh] flex items-center justify-center border border-slate-700/50 mt-2 sm:mt-4">
+            <div className="relative w-full flex-1 min-h-0 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-black flex items-center justify-center border border-slate-700/50">
               {/* Remote Video Stream */}
               <video 
                 ref={remoteVideoRef} 
@@ -1244,7 +1319,7 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
               {toastMsg && (
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 bg-black/80 text-white backdrop-blur-md px-6 py-3 rounded-full shadow-2xl flex items-center gap-3 animate-bounce border border-white/10">
                   <span className="text-3xl">{toastMsg.icon}</span>
-                  <span className="text-sm font-bold">Sent!</span>
+                  <span className="text-sm font-bold">{toastMsg.text || 'Sent!'}</span>
                 </div>
               )}
             </div>
@@ -1335,18 +1410,22 @@ function LiveSession({ consultationId: propId, isMinimized: propMinimized, onTog
             </button>
           </div>
           <div className="grid grid-cols-4 gap-2">
-            <button onClick={() => {setShowGiftTray(false); setToastMsg({icon:'☕'}); setTimeout(()=>setToastMsg(null),2000)}} className="flex flex-col items-center p-3 rounded-xl bg-slate-700/50 hover:bg-slate-600 active:scale-95">
-              <span className="text-2xl mb-1">☕</span>
-            </button>
-            <button onClick={() => {setShowGiftTray(false); setToastMsg({icon:'❤️'}); setTimeout(()=>setToastMsg(null),2000)}} className="flex flex-col items-center p-3 rounded-xl bg-slate-700/50 hover:bg-slate-600 active:scale-95">
-              <span className="text-2xl mb-1">❤️</span>
-            </button>
-            <button onClick={() => {setShowGiftTray(false); setToastMsg({icon:'🏆'}); setTimeout(()=>setToastMsg(null),2000)}} className="flex flex-col items-center p-3 rounded-xl bg-slate-700/50 hover:bg-slate-600 active:scale-95">
-              <span className="text-2xl mb-1">🏆</span>
-            </button>
-            <button onClick={() => {setShowGiftTray(false); setToastMsg({icon:'🌟'}); setTimeout(()=>setToastMsg(null),2000)}} className="flex flex-col items-center p-3 rounded-xl bg-slate-700/50 hover:bg-slate-600 active:scale-95">
-              <span className="text-2xl mb-1">🌟</span>
-            </button>
+            {[
+              { icon: '☕', label: 'Coffee' },
+              { icon: '❤️', label: 'Heart' },
+              { icon: '🏆', label: 'Trophy' },
+              { icon: '🌟', label: 'Star' }
+            ].map((gift) => (
+              <button
+                key={gift.label}
+                type="button"
+                onClick={() => sendQuickGift(gift.icon, gift.label)}
+                className="flex flex-col items-center p-3 rounded-xl bg-slate-700/50 hover:bg-slate-600 active:scale-95 cursor-pointer"
+                title={`Send ${gift.label}`}
+              >
+                <span className="text-2xl mb-1">{gift.icon}</span>
+              </button>
+            ))}
           </div>
         </div>
       )}

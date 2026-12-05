@@ -12,6 +12,57 @@ const fileService = require('../services/MarketplaceFileService');
 const { sendNotification } = require('../utils/notificationDispatcher');
 
 /**
+ * Helper to auto-release pending seller earnings according to current Admin hold policy.
+ * Always honors the latest Setting.marketplacePayoutHoldDays even for older PENDING records.
+ */
+async function releaseEligibleSellerEarnings(sellerId, sellerModel, configuredHoldDays = null) {
+  let holdDays = configuredHoldDays;
+  if (holdDays === null || holdDays === undefined) {
+    const globalSetting = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' })
+      .select('marketplacePayoutHoldDays')
+      .lean();
+    holdDays = Number(globalSetting?.marketplacePayoutHoldDays ?? 7);
+  }
+
+  const now = new Date();
+  if (holdDays <= 0) {
+    await MarketplaceEarning.updateMany(
+      { sellerId, sellerModel, status: 'PENDING' },
+      { $set: { status: 'AVAILABLE', availableAt: now, holdDays: 0 } }
+    );
+    return 0;
+  }
+
+  const cutoff = new Date(now.getTime() - holdDays * 24 * 3600 * 1000);
+  await MarketplaceEarning.updateMany(
+    {
+      sellerId,
+      sellerModel,
+      status: 'PENDING',
+      $or: [
+        { availableAt: { $lte: now } },
+        { createdAt: { $lte: cutoff } }
+      ]
+    },
+    { $set: { status: 'AVAILABLE', holdDays } }
+  );
+  return holdDays;
+}
+
+/**
+ * Helper to compute net claimed amount from a payout transaction.
+ * Active/settled payouts reserve their full requested amount, while
+ * CANCELLED/REVERSED payouts still retain any ₹1 penny-drop verification sent.
+ */
+function getClaimedPayoutAmount(payout) {
+  if (!payout) return 0;
+  if (['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'].includes(payout.status)) {
+    return Number(payout.amount || 0);
+  }
+  return Number(payout.pennyDropDeducted || 0);
+}
+
+/**
  * Helper to generate URL-safe unique slug
  */
 function generateSlug(title) {
@@ -113,7 +164,7 @@ exports.addProduct = async (req, res) => {
           message: `${req.user.name} submitted "${product.title}" for marketplace approval.`,
           link: '/marketplace-management',
           actionText: 'Review Product',
-          type: 'general',
+          type: 'marketplace_product',
           badge: 'Product'
         }, io).catch(() => {});
       } catch (e) {}
@@ -181,6 +232,9 @@ exports.editProduct = async (req, res) => {
     if (previewImages) product.previewImages = previewImages;
     if (tags) product.tags = Array.isArray(tags) ? tags : tags.split(',').map(t => t.trim().toLowerCase());
 
+    const wasRejected = product.status === 'REJECTED';
+    let needsAdminReview = false;
+
     if (categoryId) {
       const category = await MarketplaceCategory.findById(categoryId);
       if (category) product.category = category._id;
@@ -200,9 +254,29 @@ exports.editProduct = async (req, res) => {
 
       // Re-trigger pending review when critical asset changes
       product.status = 'PENDING';
+      needsAdminReview = true;
+    } else if (wasRejected) {
+      product.status = 'PENDING';
+      needsAdminReview = true;
     }
 
     await product.save();
+
+    if (needsAdminReview) {
+      try {
+        const io = req.app.get('io');
+        sendNotification({
+          recipientRole: 'ADMIN',
+          recipientModel: 'Admin',
+          title: wasRejected ? 'Rejected Product Resubmitted' : 'Digital Product Updated for Review',
+          message: `${req.user.name || 'Seller'} updated "${product.title}" and submitted it for admin verification.`,
+          link: '/marketplace-management',
+          actionText: 'Review Product',
+          type: 'marketplace_product',
+          badge: 'Product Review'
+        }, io).catch(() => {});
+      } catch (e) {}
+    }
 
     res.json({
       success: true,
@@ -268,16 +342,8 @@ exports.getSellerDashboard = async (req, res) => {
     const userId = req.user._id;
     const userModel = req.userType === 'EXPERT' ? 'Expert' : 'User';
 
-    // Automatically release pending earnings whose hold period has elapsed
-    await MarketplaceEarning.updateMany(
-      {
-        sellerId: userId,
-        sellerModel: userModel,
-        status: 'PENDING',
-        availableAt: { $lte: new Date() }
-      },
-      { $set: { status: 'AVAILABLE' } }
-    );
+    // Automatically release pending earnings based on live Admin hold period
+    await releaseEligibleSellerEarnings(userId, userModel);
 
     const [products, earnings, orders, existingPayouts] = await Promise.all([
       MarketplaceProduct.find({ sellerId: userId, sellerModel: userModel })
@@ -295,12 +361,21 @@ exports.getSellerDashboard = async (req, res) => {
         .limit(10)
         .lean(),
       PayoutTransaction.find({
-        $or: [
-          { recipientId: userId, recipientModel: userModel },
-          { expert: userId, payoutType: 'MARKETPLACE_SELLER' }
-        ],
         payoutType: 'MARKETPLACE_SELLER',
-        status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED'] }
+        $and: [
+          {
+            $or: [
+              { recipientId: userId, recipientModel: userModel },
+              { expert: userId, payoutType: 'MARKETPLACE_SELLER' }
+            ]
+          },
+          {
+            $or: [
+              { status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'] } },
+              { pennyDropDeducted: { $gt: 0 } }
+            ]
+          }
+        ]
       }).lean()
     ]);
 
@@ -323,7 +398,7 @@ exports.getSellerDashboard = async (req, res) => {
       }
     });
 
-    const totalClaimed = (existingPayouts || []).reduce((sum, p) => sum + (p.amount || 0), 0);
+    const totalClaimed = (existingPayouts || []).reduce((sum, p) => sum + getClaimedPayoutAmount(p), 0);
     const availableBalance = Math.max(0, Math.floor(totalClearedEarnings - totalClaimed));
 
     products.forEach(p => {
@@ -385,16 +460,8 @@ exports.getSellerPayoutStatus = async (req, res) => {
     const sellerDoc = await Model.findById(userId).lean();
     if (!sellerDoc) return res.status(404).json({ success: false, message: 'Seller not found' });
 
-    // Auto-release any pending earnings whose holding period has passed
-    await MarketplaceEarning.updateMany(
-      {
-        sellerId: userId,
-        sellerModel: userModel,
-        status: 'PENDING',
-        availableAt: { $lte: new Date() }
-      },
-      { $set: { status: 'AVAILABLE' } }
-    );
+    // Auto-release any pending earnings according to live Admin hold period
+    await releaseEligibleSellerEarnings(userId, userModel);
 
     // Sum all AVAILABLE earnings
     const availableEarnings = await MarketplaceEarning.find({
@@ -405,23 +472,33 @@ exports.getSellerPayoutStatus = async (req, res) => {
 
     const totalClearedEarnings = availableEarnings.reduce((sum, e) => sum + (e.netEarnings || 0), 0);
 
-    // Sum claimed payouts
+    // Sum claimed payouts (including ₹1 penny-drop retained on cancelled payouts)
     const existingPayouts = await PayoutTransaction.find({
-      $or: [
-        { recipientId: userId, recipientModel: userModel },
-        { expert: userId, payoutType: 'MARKETPLACE_SELLER' }
-      ],
-      status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED'] }
+      payoutType: 'MARKETPLACE_SELLER',
+      $and: [
+        {
+          $or: [
+            { recipientId: userId, recipientModel: userModel },
+            { expert: userId, payoutType: 'MARKETPLACE_SELLER' }
+          ]
+        },
+        {
+          $or: [
+            { status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'] } },
+            { pennyDropDeducted: { $gt: 0 } }
+          ]
+        }
+      ]
     }).sort({ createdAt: -1 }).lean();
 
-    const totalClaimed = existingPayouts.reduce((sum, p) => sum + (p.amount || 0), 0);
+    const totalClaimed = existingPayouts.reduce((sum, p) => sum + getClaimedPayoutAmount(p), 0);
     const availableForPayout = Math.max(0, Math.floor(totalClearedEarnings - totalClaimed));
 
     // Active payout pending verification or processing
     const activePayout = existingPayouts.find(p => ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING'].includes(p.status)) || null;
 
     const globalSetting = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' }).lean();
-    const minPayoutAmount = Number(globalSetting?.minPayoutAmount ?? 100);
+    const minPayoutAmount = Math.max(1, Number(globalSetting?.minPayoutAmount ?? 100));
 
     res.json({
       success: true,
@@ -490,22 +567,20 @@ exports.saveSellerBankDetails = async (req, res) => {
 
     await sellerDoc.save();
 
-    // Notify Admin that user submitted bank details for verification
-    if (userModel === 'User') {
-      try {
-        const io = req.app.get('io');
-        sendNotification({
-          recipientRole: 'ADMIN',
-          recipientModel: 'Admin',
-          title: 'User Bank Passbook Submitted',
-          message: `${sellerDoc.name} has submitted bank details and passbook photo for marketplace payouts verification.`,
-          actionText: 'Review Bank Details',
-          link: '/users',
-          type: 'bank_verification_request',
-          badge: 'Bank Review'
-        }, io).catch(() => {});
-      } catch (e) {}
-    }
+    // Notify Admin whenever seller bank details are submitted or updated
+    try {
+      const io = req.app.get('io');
+      sendNotification({
+        recipientRole: 'ADMIN',
+        recipientModel: 'Admin',
+        title: userModel === 'User' ? 'User Bank Passbook Submitted' : 'Expert Marketplace Bank Details Updated',
+        message: `${sellerDoc.name} (${userModel}) has submitted bank details${finalPassbookImage ? ' and passbook photo' : ''} for verification.`,
+        actionText: 'Review Bank Details',
+        link: userModel === 'Expert' ? '/experts' : '/users',
+        type: 'bank_verification_request',
+        badge: 'Bank Review'
+      }, io).catch(() => {});
+    } catch (e) {}
 
     res.json({
       success: true,
@@ -575,6 +650,9 @@ exports.requestSellerPayout = async (req, res) => {
       });
     }
 
+    // Ensure any pending earnings whose live hold period has elapsed (e.g. holdDays = 0) are released first
+    await releaseEligibleSellerEarnings(userId, userModel);
+
     // Compute available balance
     const availableEarnings = await MarketplaceEarning.find({
       sellerId: userId,
@@ -584,17 +662,27 @@ exports.requestSellerPayout = async (req, res) => {
     const totalClearedEarnings = availableEarnings.reduce((sum, e) => sum + (e.netEarnings || 0), 0);
 
     const existingPayouts = await PayoutTransaction.find({
-      $or: [
-        { recipientId: userId, recipientModel: userModel },
-        { expert: userId, payoutType: 'MARKETPLACE_SELLER' }
-      ],
-      status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED'] }
+      payoutType: 'MARKETPLACE_SELLER',
+      $and: [
+        {
+          $or: [
+            { recipientId: userId, recipientModel: userModel },
+            { expert: userId, payoutType: 'MARKETPLACE_SELLER' }
+          ]
+        },
+        {
+          $or: [
+            { status: { $in: ['VERIFICATION_PENDING', 'PENDING', 'QUEUED', 'PROCESSING', 'PROCESSED', 'FAILED'] } },
+            { pennyDropDeducted: { $gt: 0 } }
+          ]
+        }
+      ]
     });
-    const totalClaimed = existingPayouts.reduce((sum, p) => sum + (p.amount || 0), 0);
+    const totalClaimed = existingPayouts.reduce((sum, p) => sum + getClaimedPayoutAmount(p), 0);
     const availableForPayout = Math.max(0, Math.floor(totalClearedEarnings - totalClaimed));
 
     const globalSetting = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' }).lean();
-    const minPayoutAmount = Number(globalSetting?.minPayoutAmount ?? 100);
+    const minPayoutAmount = Math.max(1, Number(globalSetting?.minPayoutAmount ?? 100));
 
     if (availableForPayout < minPayoutAmount) {
       return res.status(400).json({
@@ -617,6 +705,7 @@ exports.requestSellerPayout = async (req, res) => {
       payoutType: 'MARKETPLACE_SELLER',
       amount: availableForPayout,
       pennyDropAmount: 1,
+      pennyDropDeducted: 1,
       remainingAmount: remainingBalance,
       pennyDropConfirmed: false,
       pennyDropTransactionRef: pennyDropRef,
@@ -666,7 +755,7 @@ exports.requestSellerPayout = async (req, res) => {
       title: '₹1 Verification Amount Sent!',
       message: `Aapke bank account mein verification ke liye ₹1 bhej diya gaya hai. Kripya check karein aur confirm karein taaki remaining ₹${remainingBalance} transfer ho sake.`,
       actionText: 'Confirm ₹1 Receipt',
-      link: '/marketplace/seller',
+      link: '/marketplace/seller?tab=earnings',
       type: 'payout_request',
       badge: 'Penny Drop'
     }, io).catch(e => console.error(e));
@@ -715,6 +804,34 @@ exports.confirmSellerPennyDrop = async (req, res) => {
 
     payout.pennyDropConfirmed = true;
     payout.pennyDropConfirmedAt = new Date();
+    payout.pennyDropDeducted = Math.min(payout.pennyDropAmount || 1, payout.amount || 0);
+
+    if ((payout.remainingAmount ?? 0) <= 0) {
+      // Total payout was ₹1, already completely settled by the ₹1 test transfer
+      payout.status = 'PROCESSED';
+      payout.providerPayoutId = payout.pennyDropTransactionRef || `PENNY_FULL_${Date.now()}`;
+      payout.processedAt = new Date();
+      await payout.save();
+
+      const io = req.app.get('io');
+      sendNotification({
+        recipientRole: 'ADMIN',
+        recipientModel: 'Admin',
+        title: '₹1 Verification Completed Full Payout',
+        message: `${payout.bankDetails?.accountHolderName || 'Seller'} confirmed ₹1 receipt for ₹${payout.amount} payout. Payout marked PROCESSED automatically.`,
+        actionText: 'View Payouts',
+        link: '/razorpay-accounts',
+        type: 'payout_processed',
+        badge: 'Completed'
+      }, io).catch(e => console.error(e));
+
+      return res.json({
+        success: true,
+        message: 'Verification confirm ho gayi! Aapka ₹1 payout verification ke saath hi complete ho chuka hai.',
+        payout
+      });
+    }
+
     payout.status = 'PENDING'; // Ready for remaining balance payout processing
     await payout.save();
 
@@ -739,8 +856,8 @@ exports.confirmSellerPennyDrop = async (req, res) => {
       recipientModel: userModel,
       title: '₹1 Received Confirmed!',
       message: `Verification confirm ho gayi hai! Baki bacha amount ₹${payout.remainingAmount} (1 rupya deduct karke) process kiya ja raha hai.`,
-      actionText: 'View Sales',
-      link: '/marketplace/seller',
+      actionText: 'View Payout Status',
+      link: '/marketplace/seller?tab=earnings',
       type: 'payout_processed',
       badge: 'Processing'
     }, io).catch(e => console.error(e));
@@ -778,11 +895,27 @@ exports.cancelSellerPayout = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Active pending verification payout not found.' });
     }
 
+    const pennyDeducted = Math.min(payout.pennyDropAmount || 1, payout.amount || 0);
+    const restoredAmount = Math.max(0, (payout.amount || 0) - pennyDeducted);
+
     payout.status = 'CANCELLED';
-    payout.failureReason = 'Cancelled by seller prior to verification';
+    payout.pennyDropDeducted = pennyDeducted;
+    payout.failureReason = `Cancelled by seller prior to verification confirmation (₹${pennyDeducted} verification already sent)`;
+    payout.notes = {
+      ...payout.notes,
+      pennyDropDeducted: pennyDeducted,
+      restoredAmount
+    };
     await payout.save();
 
-    res.json({ success: true, message: 'Payout request cancelled. Balance restored to your earnings.' });
+    res.json({
+      success: true,
+      message: pennyDeducted > 0
+        ? `Payout request cancelled. Verification ke liye ₹${pennyDeducted} bank mein bheje ja chuke the, isliye ₹${pennyDeducted} kat kar remaining ₹${restoredAmount} aapke balance mein restore kar diya gaya hai.`
+        : 'Payout request cancelled. Balance restored to your earnings.',
+      pennyDropDeducted: pennyDeducted,
+      restoredAmount
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to cancel payout', error: error.message });
   }

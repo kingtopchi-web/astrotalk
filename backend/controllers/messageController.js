@@ -2,6 +2,7 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const Expert = require('../models/Expert'); // Assuming this exists
+const { isSelfExpertBooking } = require('../utils/selfConsultationGuard');
 
 // Get all conversations for a user
 exports.getConversations = async (req, res) => {
@@ -10,9 +11,9 @@ exports.getConversations = async (req, res) => {
     const conversations = await Conversation.find({
       'participants.participantId': userId
     })
-    .populate('participants.participantId', 'name profileImage')
-    .sort({ lastMessageAt: -1 });
-    
+      .populate('participants.participantId', 'name profileImage')
+      .sort({ lastMessageAt: -1 });
+
     res.json(conversations);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching conversations', error: error.message });
@@ -23,19 +24,19 @@ exports.getConversations = async (req, res) => {
 exports.getMessages = async (req, res) => {
   try {
     const { conversationId } = req.params;
-    
+
     // Check if user is part of this conversation
     const conversation = await Conversation.findOne({
       _id: conversationId,
       'participants.participantId': req.user._id
     });
-    
+
     if (!conversation) {
       return res.status(403).json({ message: 'Not authorized for this conversation' });
     }
 
     const messages = await Message.find({ conversationId }).sort({ createdAt: 1 });
-    
+
     // Mark messages as read
     const result = await Message.updateMany(
       { conversationId, sender: { $ne: req.user._id }, status: { $ne: 'READ' } },
@@ -68,9 +69,9 @@ exports.sendMessage = async (req, res) => {
 
     // 1. Disallow documents, images or file attachments
     if (fileUrl) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         message: 'Files, images and documents are not allowed in chat. Only text messages can be sent.',
-        code: 'ATTACHMENTS_NOT_ALLOWED' 
+        code: 'ATTACHMENTS_NOT_ALLOWED'
       });
     }
 
@@ -82,9 +83,9 @@ exports.sendMessage = async (req, res) => {
     // 2. Disallow links, URLs and website addresses
     const urlRegex = /(https?:\/\/|www\.[^\s]+|[a-zA-Z0-9-]+\.(com|in|org|net|io|co|me|ai|app|xyz|info|biz|tv)\b)/i;
     if (urlRegex.test(messageContent)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         message: 'Sharing links, URLs or websites is not allowed.',
-        code: 'URL_NOT_ALLOWED' 
+        code: 'URL_NOT_ALLOWED'
       });
     }
 
@@ -98,9 +99,9 @@ exports.sendMessage = async (req, res) => {
       if (matches) {
         for (const match of matches) {
           const digitsOnly = match.replace(/\D/g, '');
-          if (digitsOnly.length === 10 || 
-             (digitsOnly.length === 11 && digitsOnly.startsWith('0')) || 
-             (digitsOnly.length === 12 && digitsOnly.startsWith('91'))) {
+          if (digitsOnly.length === 10 ||
+            (digitsOnly.length === 11 && digitsOnly.startsWith('0')) ||
+            (digitsOnly.length === 12 && digitsOnly.startsWith('91'))) {
             return true;
           }
         }
@@ -109,9 +110,9 @@ exports.sendMessage = async (req, res) => {
     };
 
     if (isPhoneBlocked()) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         message: 'Sharing 10-digit phone numbers is not allowed. Other numbers and digits are permitted.',
-        code: 'PHONE_NOT_ALLOWED' 
+        code: 'PHONE_NOT_ALLOWED'
       });
     }
 
@@ -138,9 +139,9 @@ exports.sendMessage = async (req, res) => {
       }).sort({ startTime: -1 });
 
       if (!activeChatConsultation) {
-        return res.status(403).json({ 
+        return res.status(403).json({
           message: 'No active chat session. Please start a new consultation to chat.',
-          code: 'NO_ACTIVE_SESSION' 
+          code: 'NO_ACTIVE_SESSION'
         });
       }
 
@@ -159,9 +160,9 @@ exports.sendMessage = async (req, res) => {
               reason: `Free chat time limit of ${allowedMinutes} minutes has expired. Session ended.`
             });
           }
-          return res.status(403).json({ 
+          return res.status(403).json({
             message: `Free chat session time limit of ${allowedMinutes} minutes has expired. Session ended.`,
-            code: 'SESSION_EXPIRED' 
+            code: 'SESSION_EXPIRED'
           });
         }
       }
@@ -210,9 +211,16 @@ exports.createConversation = async (req, res) => {
     const { expertId } = req.body;
     const userId = req.user._id;
 
+    if (expertId && await isSelfExpertBooking(req.user, expertId)) {
+      return res.status(400).json({
+        message: 'You cannot start a chat with yourself.',
+        code: 'SELF_CONSULTATION_NOT_ALLOWED'
+      });
+    }
+
     // Check if conversation already exists
     let conversation = await Conversation.findOne({
-      participants: { 
+      participants: {
         $all: [
           { $elemMatch: { participantId: userId, participantModel: 'User' } },
           { $elemMatch: { participantId: expertId, participantModel: 'Expert' } }

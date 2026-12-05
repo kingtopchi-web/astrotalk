@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { API_BASE_URL } from './utils/apiConfig';
 
 import AdminLogin from './pages/AdminLogin';
 import AdminLayout from './layouts/AdminLayout';
@@ -31,16 +32,79 @@ import CouponsManagement from './pages/CouponsManagement';
 import MarketplaceManagement from './pages/MarketplaceManagement';
 import Administrators from './pages/Administrators';
 
+const applyAdminFavicon = (logoUrl) => {
+  const isCustom = Boolean(logoUrl && typeof logoUrl === 'string' && logoUrl.trim());
+  const rawHref = isCustom ? logoUrl.trim() : '/logo.png';
+  const resolvedHref = rawHref.startsWith('data:')
+    ? rawHref
+    : `${rawHref}${rawHref.includes('?') ? '&' : '?'}v=${Date.now()}`;
+
+  document.querySelectorAll("link[rel*='icon'][type='image/svg+xml']").forEach((el) => el.remove());
+
+  [
+    { selector: "link[rel='icon']", rel: 'icon' },
+    { selector: "link[rel='shortcut icon']", rel: 'shortcut icon' },
+    { selector: "link[rel='apple-touch-icon']", rel: 'apple-touch-icon' },
+  ].forEach(({ selector, rel }) => {
+    let link = document.querySelector(selector);
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = rel;
+      document.head.appendChild(link);
+    }
+    if (!rawHref.startsWith('data:')) {
+      link.type = 'image/png';
+    } else {
+      link.removeAttribute('type');
+    }
+    link.href = resolvedHref;
+  });
+};
+
 function App() {
   React.useEffect(() => {
-    let iconLink = document.querySelector("link[rel*='icon']");
-    if (!iconLink) {
-      iconLink = document.createElement('link');
-      iconLink.rel = 'shortcut icon';
-      document.head.appendChild(iconLink);
-    }
-    iconLink.type = 'image/png';
-    iconLink.href = `/logo.png?v=${Date.now()}`;
+    let isMounted = true;
+
+    const applyBrand = (data = {}) => {
+      if (!isMounted) return;
+      const name = data.platformName || 'ExpertHub';
+      document.title = `${name} Admin`;
+      applyAdminFavicon(data.platformLogo);
+    };
+
+    const fetchBrand = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/public/settings`);
+        if (res.ok) {
+          const data = await res.json();
+          applyBrand(data);
+          return;
+        }
+      } catch (err) {
+        // Fallback to default branding
+      }
+      applyBrand({});
+    };
+
+    fetchBrand();
+
+    const handleSettingsUpdated = (e) => {
+      if (e?.detail) {
+        applyBrand(e.detail);
+      } else {
+        fetchBrand();
+      }
+    };
+
+    const handleFocus = () => fetchBrand();
+
+    window.addEventListener('admin-settings-updated', handleSettingsUpdated);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('admin-settings-updated', handleSettingsUpdated);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
 
   return (

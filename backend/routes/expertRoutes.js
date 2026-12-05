@@ -212,26 +212,38 @@ router.put('/settings', protect, authorizeRoles('EXPERT'), async (req, res) => {
 // @desc    Get all unique clients for an expert
 router.get('/my-clients', protect, authorizeRoles('EXPERT'), async (req, res) => {
   try {
-    const consultations = await Consultation.find({ expert: req.user._id }).populate('user', 'name email profileImage mobile');
+    const consultations = await Consultation.find({
+      expert: req.user._id,
+      status: { $ne: 'cancelled' }
+    }).populate('user', 'name fullName email profileImage mobile');
     
     // Extract unique users
     const clientsMap = new Map();
     consultations.forEach(c => {
-      if (c.user && !clientsMap.has(c.user._id.toString())) {
-        clientsMap.set(c.user._id.toString(), {
+      if (!c.user || !c.user._id || (!c.user.name && !c.user.fullName && !c.user.email)) return;
+      const userId = c.user._id.toString();
+      const displayName = c.user.name || c.user.fullName || c.user.email || 'Client';
+      const isCompleted = c.status === 'completed';
+      const isPaidSession = !c.isFree && isCompleted && c.paymentStatus === 'paid';
+      const sessionSpent = (isPaidSession ? Number(c.cost || 0) : 0) + Number(c.giftAmount || 0);
+
+      if (!clientsMap.has(userId)) {
+        clientsMap.set(userId, {
           _id: c.user._id,
-          name: c.user.name,
-          email: c.user.email,
+          name: displayName,
+          email: c.user.email || '',
           profileImage: c.user.profileImage,
-          mobile: c.user.mobile,
-          totalConsultations: 1,
-          totalSpent: c.cost,
+          mobile: c.user.mobile || '',
+          totalConsultations: isCompleted ? 1 : 0,
+          totalSpent: Math.round(sessionSpent * 100) / 100,
           lastConsultation: c.startTime
         });
-      } else if (c.user) {
-        const existing = clientsMap.get(c.user._id.toString());
-        existing.totalConsultations += 1;
-        existing.totalSpent += c.cost;
+      } else {
+        const existing = clientsMap.get(userId);
+        if (isCompleted) {
+          existing.totalConsultations += 1;
+        }
+        existing.totalSpent = Math.round((existing.totalSpent + sessionSpent) * 100) / 100;
         if (new Date(c.startTime) > new Date(existing.lastConsultation)) {
           existing.lastConsultation = c.startTime;
         }

@@ -11,7 +11,7 @@ import { useCart } from '../context/CartContext';
 function Header() {
   const { auth, logout } = useAuth();
   const { totalItems } = useCart();
-  const { platformName, supportEmail, contactPhone } = usePlatformSettings();
+  const { platformName, platformLogo, supportEmail, contactPhone } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
   const isHomePage = location.pathname === '/';
@@ -168,9 +168,14 @@ function Header() {
           <Link to="/" className="flex items-center gap-2.5 sm:gap-3 group select-none py-1 shrink-0">
             <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl overflow-hidden bg-white border border-slate-200/90 shadow-sm flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all duration-300">
               <img 
-                src="/logo.png" 
+                src={platformLogo || '/logo.png'} 
                 alt={`${platformName || 'ExpertHub'} Logo`} 
                 className="w-full h-full object-cover" 
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/logo.png')) {
+                    e.currentTarget.src = '/logo.png';
+                  }
+                }}
               />
             </div>
             <span className="font-heading font-black text-lg sm:text-xl xl:text-2xl text-on-background tracking-tight group-hover:text-primary transition-colors flex items-center gap-1 shrink-0">

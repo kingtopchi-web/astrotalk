@@ -6,6 +6,7 @@ const MarketplaceReview = require('../models/MarketplaceReview');
 const Setting = require('../models/Setting');
 const { escapeRegex } = require('../utils/searchHelper');
 const { sendNotification } = require('../utils/notificationDispatcher');
+const { invalidatePublicSettingsCache } = require('./userController');
 
 /**
  * GET /api/admin/marketplace/products
@@ -423,19 +424,31 @@ exports.updateSettings = async (req, res) => {
       platformTaxRate
     } = req.body;
 
-    const updateFields = {
-      marketplaceCommissionRate: Number(marketplaceCommissionRate) || 10,
-      marketplaceAllowedExtensions: Array.isArray(marketplaceAllowedExtensions)
-        ? marketplaceAllowedExtensions.map(e => e.toLowerCase().trim().replace('.', ''))
-        : ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'png', 'jpg', 'jpeg', 'zip', 'rar', 'csv', 'txt', 'mp3', 'mp4'],
-      marketplaceMaxFileSizeMb: Number(marketplaceMaxFileSizeMb) || 50,
-      marketplaceAutoApprove: !!marketplaceAutoApprove,
-      marketplacePayoutHoldDays: marketplacePayoutHoldDays !== undefined ? Math.max(0, Number(marketplacePayoutHoldDays) || 0) : 7,
-      marketplaceDownloadLimit: marketplaceDownloadLimit !== undefined ? Math.max(0, Number(marketplaceDownloadLimit) || 0) : 5,
-      marketplaceDownloadExpiryDays: marketplaceDownloadExpiryDays !== undefined ? Math.max(0, Number(marketplaceDownloadExpiryDays) || 0) : 30,
-      platformTaxRate: platformTaxRate !== undefined ? Math.max(0, Number(platformTaxRate) || 0) : 18
-    };
-
+    const updateFields = {};
+    if (marketplaceCommissionRate !== undefined) {
+      updateFields.marketplaceCommissionRate = Math.max(0, Number(marketplaceCommissionRate) || 0);
+    }
+    if (Array.isArray(marketplaceAllowedExtensions)) {
+      updateFields.marketplaceAllowedExtensions = marketplaceAllowedExtensions.map(e => e.toLowerCase().trim().replace('.', ''));
+    }
+    if (marketplaceMaxFileSizeMb !== undefined) {
+      updateFields.marketplaceMaxFileSizeMb = Number(marketplaceMaxFileSizeMb) || 50;
+    }
+    if (marketplaceAutoApprove !== undefined) {
+      updateFields.marketplaceAutoApprove = !!marketplaceAutoApprove;
+    }
+    if (marketplacePayoutHoldDays !== undefined) {
+      updateFields.marketplacePayoutHoldDays = Math.max(0, Number(marketplacePayoutHoldDays) || 0);
+    }
+    if (marketplaceDownloadLimit !== undefined) {
+      updateFields.marketplaceDownloadLimit = Math.max(0, Number(marketplaceDownloadLimit) || 0);
+    }
+    if (marketplaceDownloadExpiryDays !== undefined) {
+      updateFields.marketplaceDownloadExpiryDays = Math.max(0, Number(marketplaceDownloadExpiryDays) || 0);
+    }
+    if (platformTaxRate !== undefined) {
+      updateFields.platformTaxRate = Math.max(0, Number(platformTaxRate) || 0);
+    }
     if (enableMarketplace !== undefined) {
       updateFields.enableMarketplace = !!enableMarketplace;
     }
@@ -445,6 +458,31 @@ exports.updateSettings = async (req, res) => {
       { $set: updateFields },
       { new: true, upsert: true }
     );
+    invalidatePublicSettingsCache();
+
+    // Apply updated hold policy immediately to existing PENDING seller earnings
+    if (updateFields.marketplacePayoutHoldDays !== undefined) {
+      const newHoldDays = updateFields.marketplacePayoutHoldDays;
+      const now = new Date();
+      if (newHoldDays <= 0) {
+        await MarketplaceEarning.updateMany(
+          { status: 'PENDING' },
+          { $set: { status: 'AVAILABLE', availableAt: now, holdDays: 0 } }
+        );
+      } else {
+        const pendingEarnings = await MarketplaceEarning.find({ status: 'PENDING' });
+        for (const earning of pendingEarnings) {
+          const baseTime = earning.createdAt ? new Date(earning.createdAt).getTime() : now.getTime();
+          const recalculatedAvailableAt = new Date(baseTime + newHoldDays * 24 * 3600 * 1000);
+          earning.holdDays = newHoldDays;
+          earning.availableAt = recalculatedAvailableAt;
+          if (recalculatedAvailableAt <= now) {
+            earning.status = 'AVAILABLE';
+          }
+          await earning.save();
+        }
+      }
+    }
 
     res.json({
       success: true,

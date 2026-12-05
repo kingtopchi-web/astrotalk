@@ -7,6 +7,7 @@ const AdminLogin = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [brand, setBrand] = useState({ platformLogo: '', platformName: 'ExpertHub' });
   const navigate = useNavigate();
 
   // Prevent logged in admin from seeing login page via back/forward browser buttons
@@ -16,6 +17,20 @@ const AdminLogin = () => {
       navigate('/dashboard', { replace: true });
     }
   }, [navigate]);
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/public/settings`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          setBrand({
+            platformLogo: data.platformLogo || '',
+            platformName: data.platformName || 'ExpertHub',
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -44,13 +59,18 @@ const AdminLogin = () => {
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <div className="w-20 h-20 mx-auto rounded-3xl overflow-hidden bg-white border border-slate-200 shadow-xl flex items-center justify-center">
           <img 
-            src="/logo.png" 
-            alt="ExpertHub Real Guidance" 
+            src={brand.platformLogo || '/logo.png'} 
+            alt={`${brand.platformName} Real Guidance`} 
             className="w-full h-full object-cover" 
+            onError={(e) => {
+              if (!e.currentTarget.src.endsWith('/logo.png')) {
+                e.currentTarget.src = '/logo.png';
+              }
+            }}
           />
         </div>
         <h2 className="mt-4 text-center text-3xl font-extrabold text-secondary tracking-tight">
-          ExpertHub <span className="text-primary">Admin</span>
+          {brand.platformName} <span className="text-primary">Admin</span>
         </h2>
         <p className="mt-1 text-center text-xs font-semibold uppercase tracking-wider text-amber-600">
           Real Guidance • Control Panel

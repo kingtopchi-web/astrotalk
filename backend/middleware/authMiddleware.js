@@ -25,17 +25,34 @@ const protect = async (req, res, next) => {
       // Explicitly pin algorithm to HS256 to prevent algorithm confusion attacks
       const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
 
-      // Determine user type and attach to request
-      let user = await User.findById(decoded.id).select('-password');
+      // Query hinted collection first using decoded.role so Expert/Admin requests take 1 DB query instead of 2-3
+      const hintedRole = String(decoded.role || '').toUpperCase();
+      let user = null;
       let userType = 'USER';
 
-      if (!user) {
-        user = await Expert.findById(decoded.id).select('-password');
-        userType = 'EXPERT';
+      if (hintedRole === 'ADMIN' || hintedRole === 'SUPER_ADMIN') {
+        user = await Admin.findById(decoded.id).select('-password -profileImage');
+        if (user) userType = 'ADMIN';
+      } else if (hintedRole === 'EXPERT') {
+        user = await Expert.findById(decoded.id).select('-password -bankDetails.passbookImage');
+        if (user) userType = 'EXPERT';
+      } else {
+        user = await User.findById(decoded.id).select('-password -bankDetails.passbookImage');
+        if (user) userType = 'USER';
       }
-      if (!user) {
-        user = await Admin.findById(decoded.id).select('-password');
-        userType = 'ADMIN';
+
+      // Fallback search in other collections if role was omitted/stale
+      if (!user && hintedRole !== 'USER') {
+        user = await User.findById(decoded.id).select('-password -bankDetails.passbookImage');
+        if (user) userType = 'USER';
+      }
+      if (!user && hintedRole !== 'EXPERT') {
+        user = await Expert.findById(decoded.id).select('-password -bankDetails.passbookImage');
+        if (user) userType = 'EXPERT';
+      }
+      if (!user && hintedRole !== 'ADMIN' && hintedRole !== 'SUPER_ADMIN') {
+        user = await Admin.findById(decoded.id).select('-password -profileImage');
+        if (user) userType = 'ADMIN';
       }
 
       if (!user) {

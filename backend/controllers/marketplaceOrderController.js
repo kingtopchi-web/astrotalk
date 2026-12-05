@@ -14,13 +14,24 @@ const fileService = require('../services/MarketplaceFileService');
 const { sendNotification } = require('../utils/notificationDispatcher');
 
 /**
- * Helper to get platform commission percentage
+ * Helper to load marketplace checkout policy settings
  */
-async function getMarketplaceCommissionRate() {
+async function getMarketplaceCheckoutSettings() {
   const settings = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' }).lean();
-  return typeof settings?.marketplaceCommissionRate === 'number'
+  const commissionRate = typeof settings?.marketplaceCommissionRate === 'number'
     ? settings.marketplaceCommissionRate
     : 10;
+  const downloadLimit = settings?.marketplaceDownloadLimit !== undefined
+    ? Math.max(0, Number(settings.marketplaceDownloadLimit) || 0)
+    : 5;
+  const expiryDays = settings?.marketplaceDownloadExpiryDays !== undefined
+    ? Math.max(0, Number(settings.marketplaceDownloadExpiryDays) || 0)
+    : 30;
+  const downloadExpiresAt = expiryDays > 0
+    ? new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000)
+    : null;
+
+  return { commissionRate, downloadLimit, downloadExpiresAt };
 }
 
 /**
@@ -48,7 +59,7 @@ exports.checkout = async (req, res) => {
       checkoutItems = cart.items.map(i => ({ productId: i.product._id }));
     }
 
-    const commissionRate = await getMarketplaceCommissionRate();
+    const { commissionRate, downloadLimit, downloadExpiresAt } = await getMarketplaceCheckoutSettings();
 
     // Verify products, prices, and availability on backend
     let subtotal = 0;
@@ -105,20 +116,31 @@ exports.checkout = async (req, res) => {
     // ─── 1. WALLET PAYMENT FLOW ──────────────────────────────────────────────
     if (paymentMethod === 'WALLET') {
       const BuyerModel = userModel === 'Expert' ? Expert : User;
-      const buyer = await BuyerModel.findById(userId);
+      if (userModel === 'Expert') {
+        const { syncExpertWalletWithPayouts } = require('../utils/expertWalletSync');
+        await syncExpertWalletWithPayouts(userId);
+      }
 
-      if (!buyer || (buyer.walletBalance || 0) < totalAmount) {
+      // Atomic conditional wallet deduction to prevent race conditions or over-spending
+      const prevBuyer = await BuyerModel.findOneAndUpdate(
+        { _id: userId, walletBalance: { $gte: totalAmount } },
+        { $inc: { walletBalance: -totalAmount } },
+        { new: false }
+      );
+
+      if (!prevBuyer) {
+        const latestBuyer = await BuyerModel.findById(userId).select('walletBalance').lean();
+        const availableBal = Math.max(0, Number(latestBuyer?.walletBalance || 0));
         return res.status(400).json({
           success: false,
-          message: `Insufficient wallet balance. Required: ₹${totalAmount}, Available: ₹${buyer?.walletBalance || 0}`
+          message: `Insufficient wallet balance. Required: ₹${totalAmount}, Available: ₹${availableBal}`,
+          currentBalance: availableBal
         });
       }
 
-      // Deduct wallet atomically
-      const balanceBefore = Number(buyer.walletBalance || 0);
-      const balanceAfter = balanceBefore - totalAmount;
-      buyer.walletBalance = balanceAfter;
-      await buyer.save();
+      const buyer = prevBuyer;
+      const balanceBefore = Number(prevBuyer.walletBalance || 0);
+      const balanceAfter = Math.max(0, Number((balanceBefore - totalAmount).toFixed(2)));
 
       // Record wallet transaction
       const walletTx = new WalletTransaction({
@@ -159,6 +181,7 @@ exports.checkout = async (req, res) => {
         success: true,
         message: 'Order paid successfully via wallet',
         paymentMethod: 'WALLET',
+        newWalletBalance: balanceAfter,
         order: {
           _id: order._id,
           orderNumber: order.orderNumber,
@@ -354,7 +377,7 @@ async function processOrderSettlement(order, io) {
         recipientModel: item.sellerModel,
         title: 'New Digital Product Sale!',
         message: `Your product "${item.productTitle}" was purchased for ₹${item.price}. Your net earning: ₹${item.sellerEarnings}.`,
-        link: '/marketplace/seller',
+        link: '/marketplace/seller?tab=sales',
         actionText: 'View Sales',
         type: 'earnings_update',
         badge: 'Sale'

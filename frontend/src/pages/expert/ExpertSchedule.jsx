@@ -76,20 +76,20 @@ function ExpertSchedule() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full min-w-0">
       {/* Real-time Status */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 md:p-8">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">Real-time Status</h2>
-            <p className="text-slate-500 mt-1">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 md:p-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900">Real-time Status</h2>
+            <p className="text-sm sm:text-base text-slate-500 mt-1">
               Toggle your status to receive instant chat and call requests.
             </p>
           </div>
           <button 
             type="button"
             onClick={handleStatusToggle}
-            className={`flex items-center gap-2 px-4 py-2 rounded-full font-semibold transition-all active:scale-95 touch-manipulation cursor-pointer select-none ${
+            className={`self-start sm:self-auto shrink-0 flex items-center gap-2 px-4 py-2 rounded-full font-semibold transition-all active:scale-95 touch-manipulation cursor-pointer select-none ${
               onlineStatus === 'online' 
                 ? 'bg-green-100 text-green-700 hover:bg-green-200' 
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -103,54 +103,59 @@ function ExpertSchedule() {
 
       {/* Weekly Schedule */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-6 md:p-8 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">Weekly Schedule</h2>
-            <p className="text-slate-500 mt-1">Set your regular availability for scheduled bookings.</p>
+        <div className="p-4 sm:p-6 md:p-8 border-b border-slate-200 flex items-center justify-between">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900">Weekly Schedule</h2>
+            <p className="text-sm sm:text-base text-slate-500 mt-1">Set your regular availability for scheduled bookings.</p>
           </div>
         </div>
         
-        <div className="p-6 md:p-8">
-          <div className="space-y-4">
+        <div className="p-4 sm:p-6 md:p-8">
+          <div className="space-y-3 sm:space-y-4">
             {availability.map((slot, index) => (
-              <div key={slot.day} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border ${slot.isAvailable ? 'border-blue-200 bg-blue-50/30' : 'border-slate-200 bg-slate-50'}`}>
+              <div key={slot.day} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-xl border min-w-0 ${slot.isAvailable ? 'border-blue-200 bg-blue-50/30' : 'border-slate-200 bg-slate-50'}`}>
                 
-                <div className="flex items-center gap-4 w-48">
+                <div className="flex items-center gap-3 w-full sm:w-48 shrink-0">
                   <button 
                     type="button"
                     onClick={() => handleAvailabilityChange(index, 'isAvailable', !slot.isAvailable)}
-                    className={`text-2xl transition-transform active:scale-90 touch-manipulation cursor-pointer select-none ${slot.isAvailable ? 'text-blue-600' : 'text-slate-400'}`}
+                    className={`text-2xl transition-transform active:scale-90 touch-manipulation cursor-pointer select-none shrink-0 ${slot.isAvailable ? 'text-blue-600' : 'text-slate-400'}`}
+                    aria-label={`Toggle ${slot.day} availability`}
                   >
                     {slot.isAvailable ? <ToggleRight size={28} /> : <ToggleLeft size={28} />}
                   </button>
-                  <span className={`font-semibold ${slot.isAvailable ? 'text-slate-900' : 'text-slate-500'}`}>
+                  <span className={`font-semibold truncate ${slot.isAvailable ? 'text-slate-900' : 'text-slate-500'}`}>
                     {slot.day}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-4 flex-1">
+                <div className="flex items-center w-full flex-1 min-w-0">
                   {slot.isAvailable ? (
-                    <>
-                      <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-slate-300">
-                        <Clock size={16} className="text-slate-400" />
+                    <div className="grid grid-cols-1 min-[480px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:flex sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 w-full min-w-0">
+                      <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-slate-300 w-full sm:w-auto min-w-0 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+                        <Clock size={16} className="text-slate-400 shrink-0" />
+                        <span className="text-xs font-medium text-slate-400 min-[480px]:hidden shrink-0">From</span>
                         <input 
                           type="time" 
                           value={slot.startTime}
                           onChange={(e) => handleAvailabilityChange(index, 'startTime', e.target.value)}
-                          className="bg-transparent border-none outline-none text-sm font-medium text-slate-900"
+                          aria-label={`${slot.day} start time`}
+                          className="w-full sm:w-auto min-w-0 bg-transparent border-none outline-none text-sm font-medium text-slate-900"
                         />
                       </div>
-                      <span className="text-slate-400">to</span>
-                      <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-slate-300">
-                        <Clock size={16} className="text-slate-400" />
+                      <span className="hidden min-[480px]:inline text-slate-400 text-sm text-center shrink-0">to</span>
+                      <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-slate-300 w-full sm:w-auto min-w-0 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+                        <Clock size={16} className="text-slate-400 shrink-0" />
+                        <span className="text-xs font-medium text-slate-400 min-[480px]:hidden shrink-0">To</span>
                         <input 
                           type="time" 
                           value={slot.endTime}
                           onChange={(e) => handleAvailabilityChange(index, 'endTime', e.target.value)}
-                          className="bg-transparent border-none outline-none text-sm font-medium text-slate-900"
+                          aria-label={`${slot.day} end time`}
+                          className="w-full sm:w-auto min-w-0 bg-transparent border-none outline-none text-sm font-medium text-slate-900"
                         />
                       </div>
-                    </>
+                    </div>
                   ) : (
                     <span className="text-slate-400 text-sm italic">Unavailable</span>
                   )}
@@ -160,11 +165,11 @@ function ExpertSchedule() {
             ))}
           </div>
 
-          <div className="mt-8 flex items-center gap-4">
+          <div className="mt-6 sm:mt-8 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
             <button 
               onClick={saveAvailability}
               disabled={loading}
-              className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 text-white font-medium rounded-xl hover:bg-blue-700 transition-colors disabled:opacity-50"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-blue-600 text-white font-medium rounded-xl hover:bg-blue-700 transition-colors disabled:opacity-50"
             >
               <Save size={18} />
               {loading ? 'Saving...' : 'Save Schedule'}

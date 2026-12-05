@@ -225,6 +225,8 @@ export default function NotificationDropdown({ role = 'USER', viewAllPath = '/no
       case 'earnings_update':
       case 'payout_processed':
         return <TrendingUp className="w-5 h-5 text-emerald-500" />;
+      case 'payout_failed':
+        return <AlertTriangle className="w-5 h-5 text-rose-500" />;
       case 'upcoming_session':
         return <Clock className="w-5 h-5 text-cyan-500" />;
       case 'system_alert':

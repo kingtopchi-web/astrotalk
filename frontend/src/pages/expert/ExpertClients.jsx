@@ -35,9 +35,9 @@ const ExpertClients = () => {
   };
 
   const filteredClients = clients.filter(client => 
-    client.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    client.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    client.mobile?.includes(searchQuery)
+    (client.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (client.email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (client.mobile || '').includes(searchQuery)
   );
 
   if (loading) {
@@ -87,12 +87,12 @@ const ExpertClients = () => {
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
                       <img 
-                        src={client.profileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(client.name)}&background=random`} 
-                        alt={client.name} 
+                        src={client.profileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(client.name || 'Client')}&background=random`} 
+                        alt={client.name || 'Client'} 
                         className="w-10 h-10 rounded-full object-cover border border-slate-200"
                       />
                       <div>
-                        <div className="font-semibold text-slate-900">{client.name}</div>
+                        <div className="font-semibold text-slate-900">{client.name || 'Client'}</div>
                       </div>
                     </div>
                   </td>

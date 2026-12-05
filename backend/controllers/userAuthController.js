@@ -4,6 +4,23 @@ const User = require('../models/User');
 const Expert = require('../models/Expert');
 const Otp = require('../models/Otp');
 const sendEmail = require('../utils/sendEmail');
+const { sendNotification } = require('../utils/notificationDispatcher');
+
+const notifyAdminAccountEvent = (req, { title, message, type = 'user_registration', badge = 'Account' }) => {
+  try {
+    const io = req.app?.get('io');
+    sendNotification({
+      recipientRole: 'ADMIN',
+      recipientModel: 'Admin',
+      title,
+      message,
+      actionText: 'View User Accounts',
+      link: '/users',
+      type,
+      badge
+    }, io).catch(() => {});
+  } catch (e) {}
+};
 
 const generateToken = (id) => {
   return jwt.sign({ id, role: 'USER' }, process.env.JWT_SECRET, {
@@ -44,6 +61,12 @@ const registerUser = async (req, res) => {
     });
 
     if (user) {
+      notifyAdminAccountEvent(req, {
+        title: 'New User Account Registered',
+        message: `${user.name} (${user.email}) created a new user account.`,
+        type: 'user_registration',
+        badge: 'New Account'
+      });
       res.status(201).json({
         _id: user._id,
         name: user.name,
@@ -191,6 +214,13 @@ const reactivateUser = async (req, res) => {
 
       user.status = 'ACTIVE';
       await user.save();
+
+      notifyAdminAccountEvent(req, {
+        title: 'User Account Reactivated',
+        message: `${user.name || user.email} reactivated their deactivated account.`,
+        type: 'account_reactivation',
+        badge: 'Reactivated'
+      });
 
       res.json({
         _id: user._id,
@@ -625,6 +655,12 @@ const verifyOtpLogin = async (req, res) => {
         }
         user.status = 'ACTIVE';
         await user.save();
+        notifyAdminAccountEvent(req, {
+          title: 'User Account Reactivated',
+          message: `${user.name || user.email} reactivated their account via OTP verification.`,
+          type: 'account_reactivation',
+          badge: 'Reactivated'
+        });
       }
     }
 
@@ -700,6 +736,13 @@ const verifyOtpRegister = async (req, res) => {
       role: 'USER',
       authProvider: 'otp',
       status: 'ACTIVE',
+    });
+
+    notifyAdminAccountEvent(req, {
+      title: 'New User Account Registered',
+      message: `${newUser.name} (${newUser.email}) registered a new user account via OTP.`,
+      type: 'user_registration',
+      badge: 'New Account'
     });
 
     return res.status(201).json({
@@ -810,6 +853,12 @@ const verifyGoogleToken = async (req, res) => {
         mobile: expert?.mobile,
         role: 'USER',
         status: expert?.status === 'BLOCKED' ? 'BLOCKED' : 'ACTIVE',
+      });
+      notifyAdminAccountEvent(req, {
+        title: 'New Google User Account Registered',
+        message: `${user.name} (${user.email}) registered via Google authentication.`,
+        type: 'user_registration',
+        badge: 'New Account'
       });
     } else {
       if (user.status === 'BLOCKED') {

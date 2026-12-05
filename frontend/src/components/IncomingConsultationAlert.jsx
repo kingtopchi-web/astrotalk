@@ -5,6 +5,7 @@ import { createSocket } from '../utils/socket';
 import { soundService } from '../utils/soundService';
 import { getApiUrl } from '../utils/apiConfig';
 import { useAuth } from '../context/AuthContext';
+import { useCall } from '../context/CallContext';
 
 /**
  * Global incoming call and chat consultation alert for experts.
@@ -14,11 +15,30 @@ import { useAuth } from '../context/AuthContext';
  */
 const IncomingConsultationAlert = () => {
   const { user } = useAuth();
+  const { activeCall } = useCall();
   const navigate = useNavigate();
   const location = useLocation();
   const [incomingAlert, setIncomingAlert] = useState(null);
   const [isDismissed, setIsDismissed] = useState(false);
   const socketRef = useRef(null);
+  const activeCallRef = useRef(activeCall);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+    if (activeCall?.consultationId) {
+      setIncomingAlert((curr) => {
+        if (!curr) return null;
+        if (
+          curr.consultationId === activeCall.consultationId ||
+          location.pathname.startsWith(`/live/${curr.consultationId}`)
+        ) {
+          soundService.stopRing();
+          return null;
+        }
+        return curr;
+      });
+    }
+  }, [activeCall?.consultationId, location.pathname]);
 
   // Check if current user is an expert
   const isExpert = user?.role === 'EXPERT' || (() => {
@@ -56,6 +76,12 @@ const IncomingConsultationAlert = () => {
     // 1. Incoming Audio/Video Call
     socket.on('VIDEO_USER_WAITING', (data) => {
       console.log('[IncomingAlert] Received VIDEO_USER_WAITING:', data);
+      if (activeCallRef.current?.consultationId && (
+        activeCallRef.current.consultationId === data.consultationId ||
+        location.pathname.startsWith('/live/')
+      )) {
+        return;
+      }
       const rawType = String(data.type || 'audio').toLowerCase();
       const isVideo = rawType === 'video';
       setIsDismissed(false);
@@ -75,6 +101,10 @@ const IncomingConsultationAlert = () => {
     // 2. Incoming Consultation Request (Dynamically checks if Chat, Audio Call, or Video Call)
     socket.on('new_chat_consultation', (data) => {
       console.log('[IncomingAlert] Received new_chat_consultation:', data);
+      const cid = data.consultationId || data.consultation?._id;
+      if (activeCallRef.current?.consultationId && activeCallRef.current.consultationId === cid) {
+        return;
+      }
       const rawType = String(data.type || data.consultation?.type || 'chat').toLowerCase();
       const isVideo = rawType === 'video';
       const isAudio = rawType === 'audio' || rawType === 'call';
@@ -84,7 +114,7 @@ const IncomingConsultationAlert = () => {
       setIncomingAlert({
         kind: isCall ? 'call' : 'chat',
         type: isVideo ? 'video' : isAudio ? 'audio' : 'chat',
-        consultationId: data.consultationId || data.consultation?._id,
+        consultationId: cid,
         partnerId: data.partnerId || data.consultation?.user?._id || data.consultation?.user,
         userId: data.partnerId || data.consultation?.user?._id || data.consultation?.user,
         userName: data.userName || data.consultation?.user?.name || 'Client',
@@ -95,7 +125,7 @@ const IncomingConsultationAlert = () => {
       soundService.playIncomingRing();
     });
 
-    // 3. User cancelled / left or session ended remotely
+    // 3. Session accepted / started / ended remotely -> stop ringing and clear banner
     const handleRemoteEnd = (data) => {
       setIncomingAlert((curr) => {
         if (!curr) return null;
@@ -107,6 +137,8 @@ const IncomingConsultationAlert = () => {
       });
     };
 
+    socket.on('VIDEO_EXPERT_JOINED', handleRemoteEnd);
+    socket.on('VIDEO_SESSION_STARTED', handleRemoteEnd);
     socket.on('VIDEO_USER_LEFT', handleRemoteEnd);
     socket.on('VIDEO_SESSION_ENDED', handleRemoteEnd);
     socket.on('session_ended', handleRemoteEnd);
@@ -132,6 +164,8 @@ const IncomingConsultationAlert = () => {
       }
       socket.off('VIDEO_USER_WAITING');
       socket.off('new_chat_consultation');
+      socket.off('VIDEO_EXPERT_JOINED');
+      socket.off('VIDEO_SESSION_STARTED');
       socket.off('VIDEO_USER_LEFT');
       socket.off('VIDEO_SESSION_ENDED');
       socket.off('session_ended');
@@ -140,9 +174,12 @@ const IncomingConsultationAlert = () => {
     };
   }, [isExpert, expertId]);
 
-  // If already on the live call page for this consultation, suppress the banner
+  // Suppress if already on the live call page or already inside this active minimized call
   if (!incomingAlert) return null;
-  if (location.pathname.startsWith('/live/') && incomingAlert.kind === 'call') {
+  if (
+    (location.pathname.startsWith('/live/') && incomingAlert.kind === 'call') ||
+    (activeCall?.consultationId && incomingAlert.consultationId === activeCall.consultationId)
+  ) {
     return null;
   }
 
@@ -171,6 +208,7 @@ const IncomingConsultationAlert = () => {
     setIncomingAlert(null);
 
     if (!alert) return;
+    if (activeCallRef.current?.consultationId === alert.consultationId) return;
 
     const rawType = String(alert.type || '').toLowerCase();
     const isCallSession = alert.kind === 'call' || rawType === 'video' || rawType === 'audio' || rawType === 'call';

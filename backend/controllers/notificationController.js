@@ -1,6 +1,12 @@
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 
+const normalizeNotificationRole = (req) => {
+  const rawRole = (req.user?.role || req.userType || 'USER').toUpperCase();
+  if (rawRole === 'SUPER_ADMIN' || req.userType === 'ADMIN') return 'ADMIN';
+  return rawRole;
+};
+
 // Default sample notifications matching the user's exact specification
 const getDefaultNotifications = (role, userId) => {
   const recipientModel = role === 'EXPERT' ? 'Expert' : (role === 'ADMIN' ? 'Admin' : 'User');
@@ -269,33 +275,34 @@ const getDefaultNotifications = (role, userId) => {
 // @access  Private
 exports.getNotifications = async (req, res) => {
   try {
-    const role = (req.user.role || 'USER').toUpperCase();
+    const role = normalizeNotificationRole(req);
     const userId = req.user._id;
-
-    // Check if user has any notification records (including deleted ones)
-    const totalExisting = await Notification.countDocuments({
+    const baseFilter = {
       $or: [
         { recipient: userId },
         { recipientRole: role, recipient: null }
       ]
-    });
+    };
 
-    // Only seed once if this user has never had any notification records created
-    if (totalExisting === 0) {
-      const defaults = getDefaultNotifications(role, userId);
-      if (defaults.length > 0) {
-        await Notification.insertMany(defaults);
+    // Fast indexed query (skip redundant countDocuments unless user has 0 active rows)
+    let notifications = await Notification.find({
+      ...baseFilter,
+      isDeleted: { $ne: true }
+    })
+      .sort({ createdAt: -1 })
+      .limit(80)
+      .lean();
+
+    if (notifications.length === 0) {
+      const totalExisting = await Notification.countDocuments(baseFilter);
+      if (totalExisting === 0) {
+        const defaults = getDefaultNotifications(role, userId);
+        if (defaults.length > 0) {
+          const inserted = await Notification.insertMany(defaults);
+          notifications = inserted.map((doc) => doc.toObject());
+        }
       }
     }
-
-    // Return active notifications that are not marked as deleted
-    let notifications = await Notification.find({
-      $or: [
-        { recipient: userId },
-        { recipientRole: role, recipient: null }
-      ],
-      isDeleted: { $ne: true }
-    }).sort({ createdAt: -1 });
 
     // Ensure ADMIN never sees user-specific feedback / rating or user chat notifications
     if (role === 'ADMIN') {
@@ -318,13 +325,10 @@ exports.getNotifications = async (req, res) => {
       });
     }
 
-    // Dynamic User/Expert Preference Filtering:
-    // If the user turned off consultation, wallet, messages, payment, or support alerts, dynamically exclude them
+    // Reuse req.user.notificationPreferences already loaded by protect middleware (zero extra DB query)
     const { getNotificationCategory } = require('../utils/notificationDispatcher');
     if (role === 'USER') {
-      const User = require('../models/User');
-      const userDoc = await User.findById(userId).select('notificationPreferences');
-      const pushPrefs = userDoc?.notificationPreferences?.push;
+      const pushPrefs = req.user?.notificationPreferences?.push;
       if (pushPrefs) {
         notifications = notifications.filter(n => {
           const cat = getNotificationCategory(n.type, n.title);
@@ -335,9 +339,7 @@ exports.getNotifications = async (req, res) => {
         });
       }
     } else if (role === 'EXPERT') {
-      const Expert = require('../models/Expert');
-      const expertDoc = await Expert.findById(userId).select('notificationPreferences');
-      if (expertDoc?.notificationPreferences?.push === false) {
+      if (req.user?.notificationPreferences?.push === false) {
         notifications = [];
       }
     }
@@ -362,6 +364,7 @@ exports.getNotifications = async (req, res) => {
 exports.markAsRead = async (req, res) => {
   try {
     const { id } = req.params;
+    const role = normalizeNotificationRole(req);
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.json({ success: true, message: 'Notification marked as read' });
@@ -372,7 +375,7 @@ exports.markAsRead = async (req, res) => {
         _id: id,
         $or: [
           { recipient: req.user._id },
-          { recipientRole: req.user.role, recipient: null }
+          { recipientRole: role, recipient: null }
         ]
       },
       { isRead: true, readAt: new Date() },
@@ -386,7 +389,7 @@ exports.markAsRead = async (req, res) => {
     const unreadCount = await Notification.countDocuments({
       $or: [
         { recipient: req.user._id },
-        { recipientRole: req.user.role, recipient: null }
+        { recipientRole: role, recipient: null }
       ],
       isRead: false
     });
@@ -407,7 +410,7 @@ exports.markAsRead = async (req, res) => {
 // @access  Private
 exports.markAllAsRead = async (req, res) => {
   try {
-    const role = req.user.role || 'USER';
+    const role = normalizeNotificationRole(req);
     const userId = req.user._id;
 
     await Notification.updateMany(
@@ -440,6 +443,7 @@ exports.markAllAsRead = async (req, res) => {
 exports.deleteNotification = async (req, res) => {
   try {
     const { id } = req.params;
+    const role = normalizeNotificationRole(req);
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.json({ success: true, message: 'Notification removed' });
@@ -450,7 +454,7 @@ exports.deleteNotification = async (req, res) => {
         _id: id,
         $or: [
           { recipient: req.user._id },
-          { recipientRole: req.user.role, recipient: null }
+          { recipientRole: role, recipient: null }
         ]
       },
       { isDeleted: true },
@@ -464,7 +468,7 @@ exports.deleteNotification = async (req, res) => {
     const unreadCount = await Notification.countDocuments({
       $or: [
         { recipient: req.user._id },
-        { recipientRole: req.user.role, recipient: null }
+        { recipientRole: role, recipient: null }
       ],
       isRead: false,
       isDeleted: { $ne: true }
@@ -486,7 +490,7 @@ exports.deleteNotification = async (req, res) => {
 // @access  Private
 exports.clearAllNotifications = async (req, res) => {
   try {
-    const role = req.user.role || 'USER';
+    const role = normalizeNotificationRole(req);
     const userId = req.user._id;
 
     await Notification.updateMany(

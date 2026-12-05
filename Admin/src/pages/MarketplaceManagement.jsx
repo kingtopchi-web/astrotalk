@@ -334,19 +334,25 @@ export default function MarketplaceManagement() {
     }
   };
 
+  const mapSettingsPayload = (s = {}) => ({
+    enableMarketplace: s.enableMarketplace !== false,
+    marketplaceCommissionRate: s.marketplaceCommissionRate ?? 10,
+    marketplaceAllowedExtensions: s.marketplaceAllowedExtensions || [],
+    marketplaceMaxFileSizeMb: s.marketplaceMaxFileSizeMb ?? 50,
+    marketplaceAutoApprove: !!s.marketplaceAutoApprove,
+    marketplacePayoutHoldDays: s.marketplacePayoutHoldDays ?? 7,
+    marketplaceDownloadLimit: s.marketplaceDownloadLimit ?? 5,
+    marketplaceDownloadExpiryDays: s.marketplaceDownloadExpiryDays ?? 30,
+    platformTaxRate: s.platformTaxRate ?? 18,
+  });
+
   // SETTINGS API
   const loadSettings = async () => {
     try {
       const headers = getAuthHeaders();
       const res = await axios.get(`${API}/marketplace/settings`, { headers });
       if (res.data?.success && res.data.settings) {
-        setSettings({
-          enableMarketplace: res.data.settings.enableMarketplace !== false,
-          marketplaceCommissionRate: res.data.settings.marketplaceCommissionRate ?? 10,
-          marketplaceAllowedExtensions: res.data.settings.marketplaceAllowedExtensions || [],
-          marketplaceMaxFileSizeMb: res.data.settings.marketplaceMaxFileSizeMb ?? 50,
-          marketplaceAutoApprove: !!res.data.settings.marketplaceAutoApprove
-        });
+        setSettings(mapSettingsPayload(res.data.settings));
       }
     } catch (err) {
       console.error(err);
@@ -388,6 +394,9 @@ export default function MarketplaceManagement() {
       const headers = getAuthHeaders();
       const res = await axios.put(`${API}/marketplace/settings`, settings, { headers });
       if (res.data?.success) {
+        if (res.data.settings) {
+          setSettings(mapSettingsPayload(res.data.settings));
+        }
         showAlert('success', 'Marketplace settings saved successfully');
       }
     } catch (err) {

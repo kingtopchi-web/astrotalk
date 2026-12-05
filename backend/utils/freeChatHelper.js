@@ -1,6 +1,7 @@
 const Consultation = require('../models/Consultation');
 const User = require('../models/User');
 const Expert = require('../models/Expert');
+const { isSelfExpertBooking } = require('./selfConsultationGuard');
 
 /**
  * Returns start and end Date objects in UTC corresponding to 00:00:00 and 23:59:59.999
@@ -49,9 +50,9 @@ async function checkFreeChatEligibility(userId, expertId = null) {
     };
   }
 
-  let user = await User.findById(userId).select('freeChatUsedExperts lastFreeChatAt hasRechargedWallet').lean();
+  let user = await User.findById(userId).select('_id email mobile freeChatUsedExperts lastFreeChatAt hasRechargedWallet').lean();
   if (!user) {
-    user = await Expert.findById(userId).select('freeChatUsedExperts lastFreeChatAt hasRechargedWallet').lean();
+    user = await Expert.findById(userId).select('_id email mobile freeChatUsedExperts lastFreeChatAt hasRechargedWallet').lean();
   }
   if (!user) {
     return {
@@ -78,8 +79,8 @@ async function checkFreeChatEligibility(userId, expertId = null) {
     });
     if (rechargeExists) {
       hasRecharged = true;
-      User.findByIdAndUpdate(userId, { $set: { hasRechargedWallet: true } }).catch(() => {});
-      Expert.findByIdAndUpdate(userId, { $set: { hasRechargedWallet: true } }).catch(() => {});
+      User.findByIdAndUpdate(userId, { $set: { hasRechargedWallet: true } }).catch(() => { });
+      Expert.findByIdAndUpdate(userId, { $set: { hasRechargedWallet: true } }).catch(() => { });
     }
   }
 
@@ -95,7 +96,7 @@ async function checkFreeChatEligibility(userId, expertId = null) {
     };
   }
 
-  if (expertId && expertId.toString() === userId.toString()) {
+  if (expertId && await isSelfExpertBooking(user, expertId)) {
     return {
       isEligible: false,
       reason: 'SELF_CONSULTATION_NOT_ALLOWED',

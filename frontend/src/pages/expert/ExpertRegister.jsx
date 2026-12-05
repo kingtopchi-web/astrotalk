@@ -8,7 +8,7 @@ import { compressDocumentImage } from '../../utils/imageCompressor';
 import { FileText, Upload, CheckCircle2, Trash2, AlertCircle, Loader2, MapPin, Percent } from 'lucide-react';
 
 const ExpertRegister = () => {
-  const { platformCommissionRate = 20 } = usePlatformSettings();
+  const { platformCommissionRate = 20, platformLogo, platformName } = usePlatformSettings();
   const [formData, setFormData] = useState({
     name: '', email: '', password: '', specialty: '', mobile: '',
     categoryId: '', subCategoryId: '', manualCategory: '', manualSubCategory: ''
@@ -373,9 +373,14 @@ const ExpertRegister = () => {
             <Link to="/" className="flex items-center gap-3 group select-none">
               <div className="w-13 h-13 rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-sm flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all duration-300">
                 <img 
-                  src="/logo.png" 
-                  alt="ExpertHub Logo" 
+                  src={platformLogo || '/logo.png'} 
+                  alt={`${platformName || 'ExpertHub'} Logo`} 
                   className="w-full h-full object-cover" 
+                  onError={(e) => {
+                    if (!e.currentTarget.src.endsWith('/logo.png')) {
+                      e.currentTarget.src = '/logo.png';
+                    }
+                  }}
                 />
               </div>
               <div className="flex flex-col text-left">

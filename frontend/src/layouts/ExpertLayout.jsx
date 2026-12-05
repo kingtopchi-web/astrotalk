@@ -34,7 +34,7 @@ import LogoutModal from '../components/LogoutModal';
 import ExpertSearchBar from '../components/ExpertSearchBar';
 
 const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile = false }) => {
-  const { platformName, supportEmail, contactPhone, address } = usePlatformSettings();
+  const { platformName, platformLogo, supportEmail, contactPhone, address } = usePlatformSettings();
   const [expert, setExpert] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -180,13 +180,13 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
   const displayName = expert?.name || 'Expert';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F19] text-slate-800 dark:text-slate-100 flex font-sans">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F19] text-slate-800 dark:text-slate-100 flex font-sans w-full max-w-full overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex flex-col w-64 bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 h-screen fixed z-20">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800">
           <Link to="/" className="flex items-center gap-3 group select-none">
             <div className="w-11 h-11 rounded-2xl overflow-hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all duration-200">
-              <img src="/logo.png" alt="ExpertHub" className="w-full h-full object-cover" />
+              <img src={platformLogo || '/logo.png'} alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" onError={(e) => { if (!e.currentTarget.src.endsWith('/logo.png')) e.currentTarget.src = '/logo.png'; }} />
             </div>
             <div className="flex flex-col">
               <span className="text-lg font-black text-slate-900 dark:text-white tracking-tight leading-none">
@@ -277,10 +277,10 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 md:ml-64 flex flex-col min-h-screen w-full max-w-full min-w-0">
+      <main className="flex-1 md:ml-64 flex flex-col min-h-screen w-full max-w-full min-w-0 overflow-x-hidden">
 
         {/* Header - Desktop & Mobile */}
-        <header className="bg-surface border-b border-border-color px-4 sm:px-6 py-3 sticky top-0 z-10 backdrop-blur-md bg-surface/95">
+        <header className="bg-surface border-b border-border-color px-4 sm:px-6 py-3 sticky top-0 z-30 backdrop-blur-md bg-surface/95">
           {/* Mobile Centered Brand Header */}
           <div className="flex items-center justify-between w-full md:hidden">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -307,7 +307,7 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
 
             <Link to="/" className="flex items-center gap-1.5 justify-center">
               <div className="w-7 h-7 rounded-lg overflow-hidden bg-white border border-slate-200/80 shadow-xs flex items-center justify-center shrink-0">
-                <img src="/logo.png" alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" />
+                <img src={platformLogo || '/logo.png'} alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" onError={(e) => { if (!e.currentTarget.src.endsWith('/logo.png')) e.currentTarget.src = '/logo.png'; }} />
               </div>
               <span className="font-heading font-black text-sm text-on-surface leading-none truncate max-w-[110px]">{platformName || 'ExpertHub'}</span>
             </Link>
@@ -369,12 +369,12 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
 
         {/* Mobile Sidebar Overlay */}
         {isSidebarOpen && (
-          <div className="md:hidden fixed inset-0 z-30 flex">
+          <div className="md:hidden fixed inset-0 z-40 flex">
             <div className="fixed inset-0 bg-on-background/50 backdrop-blur-sm" onClick={() => setIsSidebarOpen(false)} />
             <aside className="relative flex flex-col w-64 bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 h-screen shadow-2xl">
               <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-slate-200/80 shadow-xs flex items-center justify-center shrink-0">
-                  <img src="/logo.png" alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" />
+                  <img src={platformLogo || '/logo.png'} alt={platformName || 'ExpertHub'} className="w-full h-full object-cover" onError={(e) => { if (!e.currentTarget.src.endsWith('/logo.png')) e.currentTarget.src = '/logo.png'; }} />
                 </div>
                 <span className="text-lg font-black text-slate-900 dark:text-white tracking-tight">{platformName || 'ExpertHub'}</span>
               </div>
@@ -445,8 +445,8 @@ const ExpertLayout = ({ children, title = '', subtitle = '', hideTitleOnMobile =
         )}
 
         {/* Page Content passed through Outlet */}
-        <div className="flex-1 p-3.5 sm:p-5 md:p-6 pb-28 sm:pb-32 md:pb-8 bg-slate-50 dark:bg-[#0B0F19] min-w-0 max-w-full">
-          <div className="max-w-7xl mx-auto">
+        <div className="flex-1 p-3 sm:p-5 md:p-6 pb-28 sm:pb-32 md:pb-8 bg-slate-50 dark:bg-[#0B0F19] min-w-0 w-full max-w-full overflow-x-hidden">
+          <div className="max-w-7xl mx-auto w-full min-w-0">
             {/* Page Top-Left Back Arrow */}
             <div className="mb-3 sm:mb-4 flex items-center">
               <button

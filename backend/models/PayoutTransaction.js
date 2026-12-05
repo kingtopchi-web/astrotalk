@@ -33,6 +33,14 @@ const payoutTransactionSchema = new mongoose.Schema({
     type: Number,
     default: 1
   },
+  pennyDropDeducted: {
+    type: Number,
+    default: 0
+  },
+  walletDeducted: {
+    type: Boolean,
+    default: false
+  },
   remainingAmount: {
     type: Number
   },

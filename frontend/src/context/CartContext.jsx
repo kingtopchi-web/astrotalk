@@ -93,10 +93,15 @@ export const CartProvider = ({ children }) => {
     }
   };
 
+  const totalItems = Array.isArray(cart?.items)
+    ? cart.items.length
+    : Number(cart?.itemCount || 0);
+
   return (
     <CartContext.Provider
       value={{
         cart,
+        totalItems,
         loading,
         addToCart,
         removeFromCart,

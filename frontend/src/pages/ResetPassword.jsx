@@ -3,9 +3,11 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, ArrowLeft, KeyRound } from 'lucide-react';
 import Header from '../components/Header';
+import { usePlatformSettings } from '../context/PlatformSettingsContext';
 import { getApiUrl } from '../utils/apiConfig';
 
 export default function ResetPassword() {
+  const { platformLogo, platformName } = usePlatformSettings();
   const { token } = useParams();
   const navigate = useNavigate();
 
@@ -94,9 +96,14 @@ export default function ResetPassword() {
               <Link to="/" className="flex items-center gap-3.5 group select-none">
                 <div className="w-14 h-14 sm:w-15 sm:h-15 rounded-2xl overflow-hidden bg-white border border-slate-200/90 shadow-sm flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all duration-300">
                   <img 
-                    src="/logo.png" 
-                    alt="ExpertHub Logo" 
+                    src={platformLogo || '/logo.png'} 
+                    alt={`${platformName || 'ExpertHub'} Logo`} 
                     className="w-full h-full object-cover" 
+                    onError={(e) => {
+                      if (!e.currentTarget.src.endsWith('/logo.png')) {
+                        e.currentTarget.src = '/logo.png';
+                      }
+                    }}
                   />
                 </div>
                 <div className="flex flex-col text-left">

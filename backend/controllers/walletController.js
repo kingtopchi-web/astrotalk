@@ -2,32 +2,51 @@ const User = require('../models/User');
 const WalletTransaction = require('../models/WalletTransaction');
 const Consultation = require('../models/Consultation');
 const Expert = require('../models/Expert');
+const MarketplaceOrder = require('../models/MarketplaceOrder');
 const crypto = require('crypto');
 const sendEmail = require('../utils/sendEmail');
 const paymentService = require('../services/RazorpayPaymentService');
 const { isConsultationModeEnabled, getServiceUnavailableMessage } = require('../utils/serviceAvailability');
+const { syncExpertWalletWithPayouts } = require('../utils/expertWalletSync');
+const { isSelfExpertBooking, findActiveCallForAccount } = require('../utils/selfConsultationGuard');
 
 exports.getWallet = async (req, res) => {
   try {
     let user = await User.findById(req.user._id);
     if (!user) {
+      await syncExpertWalletWithPayouts(req.user._id);
       user = await Expert.findById(req.user._id);
     }
     if (!user) {
       return res.status(404).json({ message: 'Account not found' });
     }
-    
-    const transactions = await WalletTransaction.find({ user: user._id, status: 'SUCCESS' });
-    
+
+    const [transactions, directPaidOrders] = await Promise.all([
+      WalletTransaction.find({ user: user._id, status: 'SUCCESS' }).lean(),
+      MarketplaceOrder.find({
+        buyerId: user._id,
+        paymentMethod: 'RAZORPAY',
+        paymentStatus: 'PAID'
+      }).select('totalAmount').lean()
+    ]);
+
     let totalAdded = 0;
     let totalSpent = 0;
     let totalRefunded = 0;
-    
+
     transactions.forEach(t => {
-      if (t.type === 'CREDIT') totalAdded += t.amount;
-      if (t.type === 'DEBIT') totalSpent += t.amount;
-      if (t.type === 'REFUND') totalRefunded += t.amount;
+      if (t.type === 'CREDIT') totalAdded += Number(t.amount || 0);
+      if (t.type === 'DEBIT') totalSpent += Number(t.amount || 0);
+      if (t.type === 'REFUND') totalRefunded += Number(t.amount || 0);
     });
+
+    directPaidOrders.forEach(order => {
+      totalSpent += Number(order.totalAmount || 0);
+    });
+
+    totalAdded = Number(totalAdded.toFixed(2));
+    totalSpent = Number(totalSpent.toFixed(2));
+    totalRefunded = Number(totalRefunded.toFixed(2));
 
     res.json({
       balance: user.walletBalance || 0,
@@ -128,7 +147,7 @@ exports.addMoney = async (req, res) => {
       type: 'CREDIT',
       amount: amount,
       status: 'PENDING',
-      balanceBefore: 0, 
+      balanceBefore: 0,
       balanceAfter: 0,
       description: validatedCoupon ? `Wallet Top-up (+₹${appliedBonus} Bonus with ${validatedCoupon.code})` : 'Wallet Top-up',
       razorpayOrderId: order.orderId,
@@ -141,7 +160,7 @@ exports.addMoney = async (req, res) => {
       couponCode: validatedCoupon ? validatedCoupon.code : null,
       bonusAmount: appliedBonus
     });
-    
+
     await transaction.save();
 
     res.json({
@@ -315,7 +334,14 @@ exports.verifyPayment = async (req, res) => {
       badge: 'Payment'
     }, io);
 
-    res.json({ success: true, message: 'Payment verified and wallet updated', balance: balanceAfter });
+    res.json({
+      success: true,
+      message: 'Payment verified and wallet updated',
+      balance: balanceAfter,
+      amount: transaction.amount,
+      bonusAmount: transaction.bonusAmount || 0,
+      couponCode: transaction.couponCode || null
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });
@@ -325,10 +351,10 @@ exports.verifyPayment = async (req, res) => {
 exports.payConsultation = async (req, res) => {
   try {
     const { consultationId } = req.body;
-    
+
     const consultation = await Consultation.findById(consultationId).populate('expert');
     if (!consultation) return res.status(404).json({ message: 'Consultation not found' });
-    
+
     if (consultation.user.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
@@ -345,6 +371,7 @@ exports.payConsultation = async (req, res) => {
 
     let isExpertClient = false;
     if (!user) {
+      await syncExpertWalletWithPayouts(req.user._id);
       user = await Expert.findOneAndUpdate(
         { _id: req.user._id, walletBalance: { $gte: consultation.cost } },
         { $inc: { walletBalance: -consultation.cost } },
@@ -402,6 +429,16 @@ exports.createCallOrder = async (req, res) => {
 
     const expert = await Expert.findById(expertId);
     if (!expert) return res.status(404).json({ message: 'Expert not found' });
+    if (await isSelfExpertBooking(req.user, expert)) {
+      return res.status(400).json({ success: false, message: 'You cannot start a consultation with yourself.', code: 'SELF_CONSULTATION_NOT_ALLOWED' });
+    }
+    if (await findActiveCallForAccount(req.user)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Aapki ek call abhi chal rahi hai. Nayi call lagane se pehle chal rahi call ko end (cut) karein.',
+        code: 'ACTIVE_CALL_IN_PROGRESS'
+      });
+    }
     if (!isConsultationModeEnabled(expert, type)) {
       return res.status(400).json({ success: false, message: getServiceUnavailableMessage(type), code: 'SERVICE_UNAVAILABLE' });
     }
@@ -487,6 +524,16 @@ exports.verifyCallPayment = async (req, res) => {
 
     const expert = await Expert.findById(expertId);
     if (!expert) return res.status(404).json({ message: 'Expert not found' });
+    if (await isSelfExpertBooking(req.user, expert)) {
+      return res.status(400).json({ success: false, message: 'You cannot start a consultation with yourself.', code: 'SELF_CONSULTATION_NOT_ALLOWED' });
+    }
+    if (await findActiveCallForAccount(req.user)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Aapki ek call abhi chal rahi hai. Nayi call lagane se pehle chal rahi call ko end (cut) karein.',
+        code: 'ACTIVE_CALL_IN_PROGRESS'
+      });
+    }
     if (!isConsultationModeEnabled(expert, type)) {
       return res.status(400).json({ success: false, message: getServiceUnavailableMessage(type), code: 'SERVICE_UNAVAILABLE' });
     }
@@ -597,6 +644,16 @@ exports.payCallWithWallet = async (req, res) => {
 
     const expert = await Expert.findById(expertId);
     if (!expert) return res.status(404).json({ success: false, message: 'Expert not found' });
+    if (await isSelfExpertBooking(req.user, expert)) {
+      return res.status(400).json({ success: false, message: 'You cannot start a consultation with yourself.', code: 'SELF_CONSULTATION_NOT_ALLOWED' });
+    }
+    if (await findActiveCallForAccount(req.user)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Aapki ek call abhi chal rahi hai. Nayi call lagane se pehle chal rahi call ko end (cut) karein.',
+        code: 'ACTIVE_CALL_IN_PROGRESS'
+      });
+    }
     if (!isConsultationModeEnabled(expert, type)) {
       return res.status(400).json({ success: false, message: getServiceUnavailableMessage(type), code: 'SERVICE_UNAVAILABLE' });
     }
@@ -618,7 +675,8 @@ exports.payCallWithWallet = async (req, res) => {
 
     let isExpertClient = false;
     if (!user) {
-      // Allow Expert to use their Expert wallet balance to consult other experts
+      // Allow Expert to use their Expert wallet balance to consult other experts (after syncing withdrawn payouts)
+      await syncExpertWalletWithPayouts(req.user._id);
       user = await Expert.findOneAndUpdate(
         { _id: req.user._id, walletBalance: { $gte: totalCost } },
         { $inc: { walletBalance: -totalCost } },

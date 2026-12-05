@@ -84,13 +84,7 @@ export default function ExpertPushNotificationCard() {
       setDeferredPrompt(window.__pwaInstallPrompt);
     }
 
-    // 5. Capture PWA beforeinstallprompt & installation events
-    const handleBeforeInstall = (e) => {
-      e.preventDefault();
-      window.__pwaInstallPrompt = e;
-      setDeferredPrompt(e);
-    };
-
+    // 5. Capture PWA installation events (beforeinstallprompt is handled globally in main.jsx)
     const handleGlobalPromptReady = () => {
       if (window.__pwaInstallPrompt) {
         setDeferredPrompt(window.__pwaInstallPrompt);
@@ -104,7 +98,6 @@ export default function ExpertPushNotificationCard() {
       setStatusMessage({ type: 'success', text: 'ExpertHub app successfully installed to your device!' });
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('pwa-install-available', handleGlobalPromptReady);
     window.addEventListener('pwa-app-installed', handleAppInstalled);
     window.addEventListener('appinstalled', handleAppInstalled);
@@ -113,7 +106,6 @@ export default function ExpertPushNotificationCard() {
     }
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('pwa-install-available', handleGlobalPromptReady);
       window.removeEventListener('pwa-app-installed', handleAppInstalled);
       window.removeEventListener('appinstalled', handleAppInstalled);

@@ -221,6 +221,12 @@ exports.applyCoupon = async (req, res) => {
         code: coupon.code,
         title: coupon.title,
         type: coupon.type,
+        discountType: coupon.discountType,
+        discountValue: coupon.discountValue,
+        percentageBonus: coupon.percentageBonus,
+        flatBonus: coupon.flatBonus,
+        maxDiscountAmount: coupon.maxDiscountAmount,
+        minRechargeAmount: coupon.minRechargeAmount,
         bonusAmount,
         rechargeAmount,
         totalCredit

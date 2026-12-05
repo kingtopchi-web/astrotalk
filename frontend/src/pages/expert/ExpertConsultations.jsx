@@ -294,8 +294,12 @@ function ExpertConsultations() {
   
   const totalEarnings = useMemo(() => {
     return consultations
-      .filter(c => c.status === 'completed')
-      .reduce((acc, curr) => acc + (Number(curr.cost) || 0), 0);
+      .filter(c => c.status === 'completed' || Number(c.giftAmount) > 0)
+      .reduce((acc, curr) => {
+        const sessionCost = curr.status === 'completed' && !curr.isFree ? (Number(curr.cost) || 0) : 0;
+        const gift = Number(curr.giftAmount) || 0;
+        return acc + sessionCost + gift;
+      }, 0);
   }, [consultations]);
 
   // Real next scheduled appointment for Live Queue
@@ -382,8 +386,8 @@ function ExpertConsultations() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FDFBF9] p-4 sm:p-6 lg:p-8 font-sans text-slate-800">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="w-full max-w-full overflow-x-hidden font-sans text-slate-800">
+      <div className="w-full max-w-7xl mx-auto space-y-5 sm:space-y-6 min-w-0">
         
         {/* ================= HEADER SECTION ================= */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -427,21 +431,21 @@ function ExpertConsultations() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
           
           {/* Card 1: Total Sessions */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs relative flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs relative flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
                 Total Sessions
               </span>
-              <div className="w-6 h-6 rounded-md bg-slate-100 flex items-center justify-center text-slate-400">
+              <div className="w-6 h-6 rounded-md bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
                 <Layers size={14} />
               </div>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
+            <div className="mt-3 flex items-baseline gap-2 min-w-0">
               <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
                 {totalCount}
               </span>
               {totalCount > 0 && (
-                <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded">
+                <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded shrink-0">
                   Live
                 </span>
               )}
@@ -449,16 +453,16 @@ function ExpertConsultations() {
           </div>
 
           {/* Card 2: Scheduled */}
-          <div className="bg-white rounded-2xl border border-amber-200 bg-amber-50/20 p-4 sm:p-5 shadow-xs relative flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-amber-900/80 uppercase tracking-wider">
+          <div className="bg-white rounded-2xl border border-amber-200 bg-amber-50/20 p-3.5 sm:p-5 shadow-xs relative flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] sm:text-xs font-semibold text-amber-900/80 uppercase tracking-wider truncate">
                 Scheduled
               </span>
-              <div className="w-6 h-6 rounded-md bg-amber-100 flex items-center justify-center text-amber-600">
+              <div className="w-6 h-6 rounded-md bg-amber-100 flex items-center justify-center text-amber-600 shrink-0">
                 <Clock size={14} />
               </div>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
+            <div className="mt-3 flex items-baseline gap-1.5 flex-wrap min-w-0">
               <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
                 {scheduledCount}
               </span>
@@ -469,16 +473,16 @@ function ExpertConsultations() {
           </div>
 
           {/* Card 3: Pending Review */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs relative flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs relative flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
                 Pending Review
               </span>
-              <div className="w-6 h-6 rounded-md bg-blue-50 flex items-center justify-center text-blue-500">
+              <div className="w-6 h-6 rounded-md bg-blue-50 flex items-center justify-center text-blue-500 shrink-0">
                 <AlertCircle size={14} />
               </div>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
+            <div className="mt-3 flex items-baseline gap-1.5 flex-wrap min-w-0">
               <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
                 {pendingCount}
               </span>
@@ -491,16 +495,16 @@ function ExpertConsultations() {
           </div>
 
           {/* Card 4: Completed */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs relative flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs relative flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
                 Completed
               </span>
-              <div className="w-6 h-6 rounded-md bg-emerald-50 flex items-center justify-center text-emerald-600">
+              <div className="w-6 h-6 rounded-md bg-emerald-50 flex items-center justify-center text-emerald-600 shrink-0">
                 <CheckCircle2 size={14} />
               </div>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
+            <div className="mt-3 flex items-baseline gap-1.5 flex-wrap min-w-0">
               <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
                 {completedCount}
               </span>
@@ -513,21 +517,37 @@ function ExpertConsultations() {
           </div>
 
           {/* Card 5: Total Earnings */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs relative flex flex-col justify-between col-span-2 sm:col-span-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Total Earnings
-              </span>
-              <div className="w-6 h-6 rounded-md bg-amber-50 flex items-center justify-center text-amber-600 font-bold text-xs">
-                ₹
+          {(() => {
+            const formattedTotalEarnings = `₹${Number(totalEarnings || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+            const earningsTextClass =
+              formattedTotalEarnings.length >= 15
+                ? 'text-base sm:text-lg'
+                : formattedTotalEarnings.length >= 12
+                ? 'text-lg sm:text-xl'
+                : formattedTotalEarnings.length >= 9
+                ? 'text-xl sm:text-2xl'
+                : 'text-2xl sm:text-3xl';
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs relative flex flex-col justify-between col-span-2 sm:col-span-1 min-w-0 overflow-hidden">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
+                    Total Earnings
+                  </span>
+                  <div className="w-6 h-6 rounded-md bg-amber-50 flex items-center justify-center text-amber-600 font-bold text-xs shrink-0">
+                    ₹
+                  </div>
+                </div>
+                <div className="mt-3 flex items-baseline gap-2 min-w-0">
+                  <span
+                    title={formattedTotalEarnings}
+                    className={`${earningsTextClass} font-extrabold text-slate-900 leading-tight break-all max-w-full`}
+                  >
+                    {formattedTotalEarnings}
+                  </span>
+                </div>
               </div>
-            </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                ₹{Number(totalEarnings).toLocaleString('en-IN')}
-              </span>
-            </div>
-          </div>
+            );
+          })()}
 
         </div>
 
@@ -621,18 +641,18 @@ function ExpertConsultations() {
           </div>
 
           {/* Right Format & Sort Selectors */}
-          <div className="flex items-center flex-wrap gap-2.5">
+          <div className="grid grid-cols-1 sm:flex sm:items-center gap-2.5 w-full lg:w-auto">
             {/* Format Dropdown */}
-            <div className="relative inline-block">
+            <div className="relative w-full sm:w-auto min-w-0">
               <select
                 value={formatFilter}
                 onChange={(e) => {
                   setFormatFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="appearance-none bg-white border border-slate-200/90 text-slate-700 text-xs sm:text-sm font-medium rounded-xl pl-3.5 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer shadow-xs"
+                className="w-full sm:w-auto max-w-full appearance-none bg-white border border-slate-200/90 text-slate-700 text-xs sm:text-sm font-medium rounded-xl pl-3.5 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer shadow-xs truncate"
               >
-                <option value="all">All Formats (Video, Chat, Voice Call)</option>
+                <option value="all">All Formats (Video, Chat, Call)</option>
                 <option value="video">Video Call</option>
                 <option value="chat">Chat Consults</option>
                 <option value="call">Voice Calls</option>
@@ -642,11 +662,11 @@ function ExpertConsultations() {
             </div>
 
             {/* Sort Dropdown */}
-            <div className="relative inline-block">
+            <div className="relative w-full sm:w-auto min-w-0">
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="appearance-none bg-white border border-slate-200/90 text-slate-700 text-xs sm:text-sm font-medium rounded-xl pl-3.5 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer shadow-xs"
+                className="w-full sm:w-auto max-w-full appearance-none bg-white border border-slate-200/90 text-slate-700 text-xs sm:text-sm font-medium rounded-xl pl-3.5 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer shadow-xs"
               >
                 <option value="latest">Latest First</option>
                 <option value="oldest">Oldest First</option>
@@ -689,26 +709,26 @@ function ExpertConsultations() {
               return (
                 <div 
                   key={item._id}
-                  className={`bg-white rounded-2xl border transition-all hover:shadow-sm p-4 sm:p-5 ${
+                  className={`bg-white rounded-2xl border transition-all hover:shadow-sm p-3.5 sm:p-5 overflow-hidden ${
                     isScheduled 
                       ? 'border-amber-200/80 shadow-xs' 
                       : 'border-slate-200/80'
                   }`}
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 min-w-0">
                     
                     {/* Left Side: Avatar + Client Details */}
-                    <div className="flex items-start sm:items-center gap-3.5">
+                    <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
                       
                       {/* Avatar / Initials */}
                       {item.user?.profileImage ? (
                         <img 
                           src={item.user.profileImage} 
                           alt={clientName} 
-                          className="w-12 h-12 rounded-full object-cover border border-slate-200"
+                          className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border border-slate-200 shrink-0"
                         />
                       ) : (
-                        <div className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-sm border ${
+                        <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center font-bold text-sm border shrink-0 ${
                           item.avatarColor || 'bg-amber-100 text-amber-800 border-amber-200'
                         }`}>
                           {item.initials || clientName.substring(0, 2).toUpperCase()}
@@ -716,7 +736,7 @@ function ExpertConsultations() {
                       )}
 
                       {/* Text Info */}
-                      <div className="space-y-1">
+                      <div className="space-y-1 min-w-0 flex-1">
                         
                         {/* Name + Status Pill */}
                         <div className="flex items-center flex-wrap gap-2">
@@ -800,7 +820,7 @@ function ExpertConsultations() {
                     </div>
 
                     {/* Right Side: Price & Action Buttons */}
-                    <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                    <div className="flex flex-wrap sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                       
                       {/* Amount */}
                       <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
@@ -808,7 +828,7 @@ function ExpertConsultations() {
                       </div>
 
                       {/* Action buttons tailored to status */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center flex-wrap gap-1.5 sm:gap-2">
                         
                         {/* Case 1: SCHEDULED */}
                         {isScheduled && (
@@ -910,37 +930,49 @@ function ExpertConsultations() {
                 Showing {(currentPage - 1) * itemsPerPage + 1}–{Math.min(currentPage * itemsPerPage, filteredConsultations.length)} of {filteredConsultations.length} consultations
               </span>
 
-              <div className="flex items-center gap-1 self-center sm:self-auto">
+              <div className="flex items-center flex-wrap justify-center gap-1 self-center sm:self-auto max-w-full">
                 <button
                   disabled={currentPage === 1}
                   onClick={() => setCurrentPage(p => Math.max(p - 1, 1))}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  Previous
+                  Prev
                 </button>
 
-                {Array.from({ length: totalPages }).map((_, idx) => {
-                  const pageNum = idx + 1;
-                  const isActive = pageNum === currentPage;
-                  return (
-                    <button
-                      key={pageNum}
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        isActive 
-                          ? 'bg-[#D97706] text-white shadow-xs' 
-                          : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
+                {Array.from({ length: totalPages })
+                  .map((_, idx) => idx + 1)
+                  .filter(pageNum =>
+                    totalPages <= 7 ||
+                    pageNum === 1 ||
+                    pageNum === totalPages ||
+                    Math.abs(pageNum - currentPage) <= 1
+                  )
+                  .map((pageNum, idx, arr) => {
+                    const isActive = pageNum === currentPage;
+                    const showEllipsisBefore = idx > 0 && pageNum - arr[idx - 1] > 1;
+                    return (
+                      <React.Fragment key={pageNum}>
+                        {showEllipsisBefore && (
+                          <span className="px-1 text-xs text-slate-400 select-none">…</span>
+                        )}
+                        <button
+                          onClick={() => setCurrentPage(pageNum)}
+                          className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            isActive
+                              ? 'bg-[#D97706] text-white shadow-xs'
+                              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {pageNum}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
 
                 <button
                   disabled={currentPage === totalPages}
                   onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Next
                 </button>

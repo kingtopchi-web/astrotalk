@@ -11,9 +11,12 @@ import { createSocket } from '../utils/socket';
 import { isExpertServiceAvailable } from '../utils/serviceAvailability';
 import FreeCallShareModal from '../components/FreeCallShareModal';
 import BookAppointmentModal from '../components/BookAppointmentModal';
+import { useCall } from '../context/CallContext';
+import { isSelfExpert, SELF_CONSULTATION_MESSAGE, ACTIVE_CALL_BLOCK_MESSAGE } from '../utils/selfExpertCheck';
 
 function ExpertDiscovery() {
   const { user } = useAuth();
+  const { activeCall } = useCall();
   const { callSafetyTips } = usePlatformSettings();
   const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [experts, setExperts] = useState([]);
@@ -216,7 +219,7 @@ function ExpertDiscovery() {
   const isFreeChatEnabled = freeChatStatus ? freeChatStatus.enableFreeChat !== false : true;
   const isExpertFreeEligible = (expertId) => {
     if (!user || (user.role !== 'USER' && user.role !== 'EXPERT') || !expertId) return false;
-    if (user._id && (user._id === expertId || user._id.toString() === expertId.toString())) return false;
+    if (isSelfExpert(user, expertId)) return false;
     if (!isFreeChatEnabled) return false;
     const usedList = freeChatStatus?.usedExpertIds || [];
     const hasUsedToday = Boolean(freeChatStatus?.hasUsedToday);
@@ -258,6 +261,16 @@ function ExpertDiscovery() {
     if (!token) {
       showToast("Please login first", 'info');
       navigate('/login');
+      return;
+    }
+
+    if (activeCall?.consultationId) {
+      showToast(ACTIVE_CALL_BLOCK_MESSAGE, 'info');
+      return;
+    }
+
+    if (isSelfExpert(user, expert)) {
+      showToast(SELF_CONSULTATION_MESSAGE, 'info');
       return;
     }
 

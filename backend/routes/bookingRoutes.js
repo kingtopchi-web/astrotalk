@@ -8,7 +8,9 @@ const ExpertService = require('../models/ExpertService');
 const WalletTransaction = require('../models/WalletTransaction');
 const User = require('../models/User');
 const Setting = require('../models/Setting');
+const VideoSession = require('../models/VideoSession');
 const { checkFreeChatEligibility } = require('../utils/freeChatHelper');
+const { isSelfExpertBooking, findActiveCallForAccount } = require('../utils/selfConsultationGuard');
 
 // @route   GET /api/bookings/free-chat-status
 // @desc    Get free chat settings and user eligibility
@@ -68,7 +70,7 @@ router.get('/free-chat-status', async (req, res) => {
             });
           }
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     res.json({
@@ -89,6 +91,30 @@ router.get('/free-chat-status', async (req, res) => {
   }
 });
 
+// @route   GET /api/bookings/active-call
+// @desc    Returns the caller's currently active live/waiting call (if any) to restore minimized state on refresh
+// @access  Private (USER or EXPERT)
+router.get('/active-call', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => {
+  try {
+    const active = await findActiveCallForAccount(req.user);
+    if (!active || !active.consultation) {
+      return res.json({ activeCall: null });
+    }
+    const rawType = String(active.consultation.type || 'audio').toLowerCase();
+    const callType = rawType === 'video' ? 'video' : 'audio';
+    return res.json({
+      activeCall: {
+        consultationId: active.consultation._id.toString(),
+        type: callType,
+        status: active.session?.status || 'LIVE'
+      }
+    });
+  } catch (error) {
+    console.error('Active call lookup error:', error);
+    res.status(500).json({ activeCall: null });
+  }
+});
+
 // @route   POST /api/bookings/start-free-call & /api/bookings/start-free-chat
 // @desc    Start one-time free consultation (audio call by default)
 // @access  Private (USER or EXPERT)
@@ -105,6 +131,19 @@ const handleStartFreeConsultation = async (req, res) => {
     const expert = await Expert.findById(expertId);
     if (!expert) {
       return res.status(404).json({ message: 'Expert not found' });
+    }
+    if (await isSelfExpertBooking(req.user, expert)) {
+      return res.status(400).json({
+        message: 'You cannot start a consultation with yourself.',
+        code: 'SELF_CONSULTATION_NOT_ALLOWED'
+      });
+    }
+    if (await findActiveCallForAccount(req.user)) {
+      return res.status(409).json({
+        success: false,
+        message: 'Aapki ek call abhi chal rahi hai. Nayi call lagane se pehle chal rahi call ko end (cut) karein.',
+        code: 'ACTIVE_CALL_IN_PROGRESS'
+      });
     }
     if (expert.verificationStatus !== 'APPROVED') {
       return res.status(400).json({ message: 'This expert is not verified for consultations yet.', code: 'EXPERT_NOT_VERIFIED' });
@@ -131,12 +170,12 @@ const handleStartFreeConsultation = async (req, res) => {
     // Verify 1-per-day and 1-per-expert eligibility
     const eligibility = await checkFreeChatEligibility(req.user._id, expertId);
     if (!eligibility.isEligible) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         message: eligibility.message,
         reason: eligibility.reason,
         hasUsedToday: eligibility.hasUsedToday,
         hasUsedWithExpert: eligibility.hasUsedWithExpert,
-        hasUsedFreeChat: true 
+        hasUsedFreeChat: true
       });
     }
 
@@ -188,7 +227,7 @@ const handleStartFreeConsultation = async (req, res) => {
     let conversationId = null;
     const Conversation = require('../models/Conversation');
     let conversation = await Conversation.findOne({
-      participants: { 
+      participants: {
         $all: [
           { $elemMatch: { participantId: req.user._id, participantModel: 'User' } },
           { $elemMatch: { participantId: expert._id, participantModel: 'Expert' } }
@@ -280,7 +319,7 @@ const handleStartFreeConsultation = async (req, res) => {
       link: isAudioCall ? `/live/${consultation._id}?type=audio` : '/messages',
       type: 'booking_confirmed',
       badge: 'Free'
-    }, io).catch(() => {});
+    }, io).catch(() => { });
 
     sendNotification({
       recipient: expert._id,
@@ -292,7 +331,7 @@ const handleStartFreeConsultation = async (req, res) => {
       link: isAudioCall ? `/live/${consultation._id}?type=audio` : '/expert/messages',
       type: 'consultation_request',
       badge: 'Free'
-    }, io).catch(() => {});
+    }, io).catch(() => { });
 
     return res.status(201).json({
       message: 'Free consultation started',
@@ -323,6 +362,12 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
     const expert = await Expert.findById(expertId);
     if (!expert) {
       return res.status(404).json({ message: 'Expert not found' });
+    }
+    if (await isSelfExpertBooking(req.user, expert)) {
+      return res.status(400).json({
+        message: 'You cannot book a consultation with yourself.',
+        code: 'SELF_CONSULTATION_NOT_ALLOWED'
+      });
     }
     if (expert.verificationStatus !== 'APPROVED') {
       return res.status(400).json({ message: 'This expert is not verified for consultations yet.', code: 'EXPERT_NOT_VERIFIED' });
@@ -365,7 +410,7 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
       // Verify 1-per-day and 1-per-expert eligibility
       const eligibility = await checkFreeChatEligibility(req.user._id, expertId);
       if (!eligibility.isEligible) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           message: eligibility.message,
           reason: eligibility.reason,
           hasUsedToday: eligibility.hasUsedToday,
@@ -406,7 +451,7 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
         ratePerMinute = Math.max(10, expert.rates?.[lowerSessionType] || expert.pricePerMinute || 10);
       }
       basePrice = ratePerMinute * consultationDuration;
-      
+
       // If booked via a specific service, use the service price as total price
       if (serviceId) {
         const service = await ExpertService.findById(serviceId);
@@ -425,10 +470,15 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
       // Check if user has at least 1 minute minimum balance in wallet to connect (PAID instant bookings only)
       const isScheduledBooking = req.body.isInstant === false || Boolean(req.body.isScheduled);
       if (!isScheduledBooking) {
-        const clientAccount = (await User.findById(req.user._id)) || (await Expert.findById(req.user._id));
+        let clientAccount = await User.findById(req.user._id);
+        if (!clientAccount) {
+          const { syncExpertWalletWithPayouts } = require('../utils/expertWalletSync');
+          await syncExpertWalletWithPayouts(req.user._id);
+          clientAccount = await Expert.findById(req.user._id);
+        }
         const minRequired = ratePerMinute;
         if (!clientAccount || (clientAccount.walletBalance || 0) < minRequired) {
-          return res.status(400).json({ 
+          return res.status(400).json({
             message: `Insufficient balance. Minimum ₹${minRequired} (1 minute) required in your wallet to start.`,
             requiredBalance: minRequired,
             currentBalance: clientAccount ? (clientAccount.walletBalance || 0) : 0
@@ -442,9 +492,16 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
 
     const allowInstant = settings ? settings.enableInstantBooking !== false : true;
     const isScheduledBooking = req.body.isInstant === false || Boolean(req.body.isScheduled);
+    if (!isScheduledBooking && (await findActiveCallForAccount(req.user))) {
+      return res.status(409).json({
+        success: false,
+        message: 'Aapki ek call abhi chal rahi hai. Nayi call lagane se pehle chal rahi call ko end (cut) karein.',
+        code: 'ACTIVE_CALL_IN_PROGRESS'
+      });
+    }
     if (req.body.isInstant && !allowInstant && !isFreeBooking) {
-      return res.status(400).json({ 
-        message: 'Instant booking is currently disabled by administrator. Please schedule an appointment slot.' 
+      return res.status(400).json({
+        message: 'Instant booking is currently disabled by administrator. Please schedule an appointment slot.'
       });
     }
 
@@ -459,7 +516,7 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
       service: serviceId || null,
       startTime: startTime,
       durationInMinutes: consultationDuration,
-      status: initialStatus, 
+      status: initialStatus,
       paymentStatus: isFreeBooking ? 'paid' : 'pending',
       type: schemaType,
       cost: amount,
@@ -470,7 +527,7 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
       isFree: isFreeBooking,
       freeChatDurationMinutes: isFreeBooking ? consultationDuration : null
     });
-    
+
     // Set meeting link dynamically pointing to our WebRTC live session route
     consultation.meetingLink = `/live/${consultation._id}?type=${schemaType === 'video' ? 'video' : 'audio'}`;
 
@@ -622,7 +679,7 @@ router.post('/', protect, authorizeRoles('USER', 'EXPERT'), async (req, res) => 
         });
         const clientName = req.user.name || 'A client';
         const smsText = `ExpertHub Alert: Namaste ${expert.name}, ${clientName} has booked an appointment with you for ${formattedDate} (${typeLabel}). Check expert dashboard.`;
-        
+
         sendSms({
           phone: expertMobile,
           message: smsText
@@ -661,7 +718,7 @@ router.get('/my-bookings', protect, authorizeRoles('USER', 'EXPERT'), async (req
       cObj.review = existingReview || null;
       return cObj;
     });
-    
+
     res.json(result);
   } catch (error) {
     console.error('Fetch bookings error:', error);
@@ -677,15 +734,15 @@ router.get('/:id', protect, async (req, res) => {
     const consultation = await Consultation.findById(req.params.id)
       .populate('user', 'name profileImage role phone email')
       .populate('expert', 'name profileImage specialty specialization role phone email rates pricePerMinute');
-      
+
     if (!consultation) {
       return res.status(404).json({ message: 'Consultation not found' });
     }
-    
+
     // Make sure the logged in user is either the expert or the user of this consultation
-    if (consultation.user._id.toString() !== req.user._id.toString() && 
-        consultation.expert._id.toString() !== req.user._id.toString() &&
-        req.user.role !== 'ADMIN') {
+    if (consultation.user._id.toString() !== req.user._id.toString() &&
+      consultation.expert._id.toString() !== req.user._id.toString() &&
+      req.user.role !== 'ADMIN') {
       return res.status(403).json({ message: 'Not authorized to view this consultation' });
     }
 
@@ -775,15 +832,26 @@ router.post('/:id/reject', protect, authorizeRoles('EXPERT'), async (req, res) =
       return res.status(200).json({ message: 'Consultation already finished or cancelled', consultation });
     }
 
+    // Prevent rejecting/cancelling a consultation that is already LIVE
+    const liveSession = await VideoSession.findOne({
+      consultationId: consultation._id,
+      status: 'LIVE'
+    }).select('_id').lean();
+    if (liveSession) {
+      return res.status(400).json({
+        message: 'Cannot decline a consultation that is already live. Use End Call instead.',
+        code: 'SESSION_ALREADY_LIVE'
+      });
+    }
+
     consultation.status = 'cancelled';
     await consultation.save();
 
     // Mark associated VideoSession cancelled if exists
-    const VideoSession = require('../models/VideoSession');
     await VideoSession.updateMany(
       { consultationId: consultation._id },
       { $set: { status: 'CANCELLED', endedAt: new Date() } }
-    ).catch(() => {});
+    ).catch(() => { });
 
     const io = req.app.get('io');
     if (io) {
@@ -817,7 +885,7 @@ router.post('/:id/end', protect, async (req, res) => {
     }
 
     const requesterId = req.user._id.toString();
-    const isParticipant = 
+    const isParticipant =
       (targetConsultation.user && targetConsultation.user.toString() === requesterId) ||
       (targetConsultation.expert && targetConsultation.expert.toString() === requesterId) ||
       req.user.role === 'ADMIN';
@@ -833,13 +901,19 @@ router.post('/:id/end', protect, async (req, res) => {
       { new: false } // return previous document state
     ).populate('expert').populate('user');
 
+    // Close any open VideoSession immediately when consultation ends
+    VideoSession.updateMany(
+      { consultationId: req.params.id, status: { $ne: 'COMPLETED' } },
+      { $set: { status: 'COMPLETED', endedAt: new Date() } }
+    ).catch(() => {});
+
     if (!consultation) {
       // Idempotency: If consultation exists and is already completed/cancelled, return 200 success
       const existing = await Consultation.findById(req.params.id).populate('expert').populate('user');
       if (existing) {
-        return res.status(200).json({ 
-          message: 'Consultation is already ended or settled', 
-          consultation: existing 
+        return res.status(200).json({
+          message: 'Consultation is already ended or settled',
+          consultation: existing
         });
       }
       return res.status(404).json({ message: 'Consultation not found' });
@@ -857,7 +931,6 @@ router.post('/:id/end', protect, async (req, res) => {
 
     // Server-side bounds check: never allow client-manipulated duration to exceed elapsed time
     let maxAllowedMinutes = consultation.durationInMinutes || 60;
-    const VideoSession = require('../models/VideoSession');
     const videoSession = await VideoSession.findOne({ consultationId: consultation._id });
     const sessionStartTime = videoSession?.startedAt || consultation.chatStartedAt || consultation.startTime;
     if (sessionStartTime) {
@@ -923,7 +996,7 @@ router.post('/:id/end', protect, async (req, res) => {
         link: '/experts',
         type: 'rate_consultation',
         badge: 'Free'
-      }, io).catch(() => {});
+      }, io).catch(() => { });
 
       sendNotification({
         recipient: expert._id,
@@ -935,11 +1008,11 @@ router.post('/:id/end', protect, async (req, res) => {
         link: '/expert/consultations',
         type: 'consultation_completed',
         badge: 'Free'
-      }, io).catch(() => {});
+      }, io).catch(() => { });
 
-      return res.json({ 
-        message: 'Free consultation ended successfully. Zero charge to user, zero earning to expert.', 
-        consultation: { ...consultation.toObject(), status: 'completed', cost: 0, expertEarning: 0 } 
+      return res.json({
+        message: 'Free consultation ended successfully. Zero charge to user, zero earning to expert.',
+        consultation: { ...consultation.toObject(), status: 'completed', cost: 0, expertEarning: 0 }
       });
     }
 
@@ -977,8 +1050,8 @@ router.post('/:id/end', protect, async (req, res) => {
     let actualTotalCost = 0;
     let finalEarning = 0;
     let finalPlatformFee = 0;
-    const durationLabel = totalSeconds >= 60 
-      ? `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s` 
+    const durationLabel = totalSeconds >= 60
+      ? `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`
       : `${totalSeconds}s`;
 
     if (!isUnderTwoMinutes) {
@@ -1137,7 +1210,7 @@ router.post('/:id/end', protect, async (req, res) => {
     await VideoSession.updateMany(
       { consultationId: consultation._id },
       { $set: { status: 'COMPLETED', endedAt: new Date() } }
-    ).catch(()=>{});
+    ).catch(() => { });
 
     const io = req.app.get('io');
     if (io) {
@@ -1178,7 +1251,7 @@ router.post('/:id/end', protect, async (req, res) => {
         link: '/bookings',
         type: 'rate_consultation',
         badge: 'New'
-      }, io).catch(() => {});
+      }, io).catch(() => { });
     }
 
     if (isUnderTwoMinutes) {
@@ -1193,7 +1266,7 @@ router.post('/:id/end', protect, async (req, res) => {
         link: '/wallet',
         type: 'wallet_update',
         badge: 'Free'
-      }, io).catch(() => {});
+      }, io).catch(() => { });
 
       // Notification to Expert for < 2 min grace
       await sendNotification({
@@ -1206,7 +1279,7 @@ router.post('/:id/end', protect, async (req, res) => {
         link: '/expert/consultations',
         type: 'consultation_completed',
         badge: 'Info'
-      }, io).catch(() => {});
+      }, io).catch(() => { });
     } else {
       // Dynamic Notification to User: Wallet Debit / Update
       if (actualTotalCost > 0) {
@@ -1220,7 +1293,7 @@ router.post('/:id/end', protect, async (req, res) => {
           link: '/wallet',
           type: 'wallet_update',
           badge: 'Debit'
-        }, io).catch(() => {});
+        }, io).catch(() => { });
       }
 
       // Dynamic Notification to Expert: Earnings Update
@@ -1234,13 +1307,13 @@ router.post('/:id/end', protect, async (req, res) => {
         link: '/expert/earnings',
         type: 'earnings_update',
         badge: 'New'
-      }, io).catch(() => {});
+      }, io).catch(() => { });
     }
 
     res.json({ message: 'Session ended successfully', consultation });
   } catch (error) {
     console.error('End session error:', error);
-    try { require('fs').appendFileSync('error_log.txt', 'End session error: ' + error.stack + '\n'); } catch (e) {}
+    try { require('fs').appendFileSync('error_log.txt', 'End session error: ' + error.stack + '\n'); } catch (e) { }
     res.status(500).json({ message: 'Failed to end session' });
   }
 });
@@ -1290,6 +1363,8 @@ router.post('/:id/gift', protect, authorizeRoles('USER', 'EXPERT'), async (req, 
       { new: false }
     );
     if (!clientUser) {
+      const { syncExpertWalletWithPayouts } = require('../utils/expertWalletSync');
+      await syncExpertWalletWithPayouts(req.user._id);
       clientUser = await Expert.findOneAndUpdate(
         { _id: req.user._id, walletBalance: { $gte: giftAmount } },
         { $inc: { walletBalance: -giftAmount } },
@@ -1321,7 +1396,6 @@ router.post('/:id/gift', protect, authorizeRoles('USER', 'EXPERT'), async (req, 
     const expertBalBefore = expertBalAfter - giftAmount;
 
     // Transaction records
-    const WalletTransaction = require('../models/WalletTransaction');
     const clientTx = new WalletTransaction({
       user: req.user._id,
       type: 'DEBIT',
@@ -1380,7 +1454,7 @@ router.post('/:id/gift', protect, authorizeRoles('USER', 'EXPERT'), async (req, 
       link: '/expert/earnings',
       type: 'gift_received',
       badge: 'Gift'
-    }, io).catch(() => {});
+    }, io).catch(() => { });
 
     return res.json({
       success: true,

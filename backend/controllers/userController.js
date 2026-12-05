@@ -4,13 +4,17 @@ const Category = require('../models/Category');
 const SubCategory = require('../models/SubCategory');
 const Setting = require('../models/Setting');
 const { searchExperts, getGlobalSearchResults } = require('../utils/searchHelper');
+const { findLinkedExpertForAccount } = require('../utils/selfConsultationGuard');
 
 // GET /api/user/profile
 exports.getMyProfile = async (req, res) => {
   try {
     const user = await User.findById(req.user._id).select('-password');
     if (!user) return res.status(404).json({ message: 'User not found' });
-    res.json(user);
+    const linkedExpert = await findLinkedExpertForAccount(user);
+    const payload = user.toObject();
+    payload.selfExpertId = linkedExpert?._id ? linkedExpert._id.toString() : null;
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -25,7 +29,7 @@ exports.toggleSaveExpert = async (req, res) => {
     }
     if (!user) return res.status(404).json({ message: 'Account not found' });
     const expertId = req.params.id;
-    
+
     if (!user.savedExperts) user.savedExperts = [];
     const isSaved = user.savedExperts.some(id => id.toString() === expertId.toString());
     if (isSaved) {
@@ -33,7 +37,7 @@ exports.toggleSaveExpert = async (req, res) => {
     } else {
       user.savedExperts.push(expertId);
     }
-    
+
     await user.save();
     res.json({ isSaved: !isSaved, savedExperts: user.savedExperts });
   } catch (error) {
@@ -174,25 +178,40 @@ exports.getPublicSubCategories = async (req, res) => {
   }
 };
 
+const PUBLIC_STATS_CACHE_TTL_MS = 30 * 1000;
+const PUBLIC_SETTINGS_CACHE_TTL_MS = 60 * 1000;
+let publicStatsCache = null;
+let publicSettingsCache = null;
+
+exports.invalidatePublicSettingsCache = () => {
+  publicStatsCache = null;
+  publicSettingsCache = null;
+};
+
 // GET /api/public/stats
 exports.getPublicStats = async (req, res) => {
   try {
-    const usersCount = await User.countDocuments();
-    const verifiedExpertsCount = await Expert.countDocuments({
-      $or: [
-        { isVerified: true },
-        { verificationStatus: 'APPROVED' }
-      ]
-    });
-    const totalExpertsCount = await Expert.countDocuments();
-    const finalExperts = verifiedExpertsCount > 0 ? verifiedExpertsCount : totalExpertsCount;
+    if (publicStatsCache && Date.now() - publicStatsCache.timestamp < PUBLIC_STATS_CACHE_TTL_MS) {
+      return res.json(publicStatsCache.data);
+    }
 
-    // Fetch platform settings
-    const settings = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' });
+    const [usersCount, verifiedExpertsCount, totalExpertsCount, settings] = await Promise.all([
+      User.countDocuments(),
+      Expert.countDocuments({
+        $or: [
+          { isVerified: true },
+          { verificationStatus: 'APPROVED' }
+        ]
+      }),
+      Expert.countDocuments(),
+      Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' }).lean()
+    ]);
+
+    const finalExperts = verifiedExpertsCount > 0 ? verifiedExpertsCount : totalExpertsCount;
     const enableFreeChat = settings ? settings.enableFreeChat !== false : true;
     const freeChatDurationMinutes = settings?.freeChatDurationMinutes || 5;
 
-    res.json({
+    const payload = {
       success: true,
       usersCount,
       verifiedExpertsCount: finalExperts,
@@ -202,7 +221,10 @@ exports.getPublicStats = async (req, res) => {
       supportEmail: settings?.supportEmail || 'support@stitchplatform.com',
       contactPhone: settings?.contactPhone || '+91 98765 43210',
       address: settings?.address || 'Plot 42, Tech Park, Bengaluru, Karnataka, India'
-    });
+    };
+
+    publicStatsCache = { data: payload, timestamp: Date.now() };
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -211,11 +233,17 @@ exports.getPublicStats = async (req, res) => {
 // GET /api/public/settings
 exports.getPublicSettings = async (req, res) => {
   try {
-    let settings = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' });
-    if (!settings) {
-      settings = await Setting.create({ singletonKey: 'GLOBAL_SETTINGS' });
+    if (publicSettingsCache && Date.now() - publicSettingsCache.timestamp < PUBLIC_SETTINGS_CACHE_TTL_MS) {
+      return res.json(publicSettingsCache.data);
     }
-    res.json({
+
+    let settings = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' }).lean();
+    if (!settings) {
+      const created = await Setting.create({ singletonKey: 'GLOBAL_SETTINGS' });
+      settings = created.toObject();
+    }
+
+    const payload = {
       success: true,
       platformName: settings?.platformName || 'ExpertHub',
       platformLogo: settings?.platformLogo || '',
@@ -247,7 +275,10 @@ exports.getPublicSettings = async (req, res) => {
       payoutEstimatedDays: Number(settings?.payoutEstimatedDays ?? 3),
       minPayoutAmount: Number(settings?.minPayoutAmount ?? 100),
       callSafetyTips: settings?.callSafetyTips || '• अपनी प्राइवेसी बनाए रखने के लिए अपना मोबाइल नंबर, नाम, पता, बैंक A/C नंबर या OTP किसी से शेयर न करें।\n• प्लेटफॉर्म के बाहर किसी से भी पैसे का लेन-देन न करें।\n• किसी भी असुरक्षित स्थान पर किसी से व्यक्तिगत रूप से न मिलें।\n• किसी के बहकावे अथवा लालच के शिकार न हों।'
-    });
+    };
+
+    publicSettingsCache = { data: payload, timestamp: Date.now() };
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -286,7 +317,7 @@ exports.notifyExpertConnect = async (req, res) => {
         const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your-secret-key-change-in-production', { algorithms: ['HS256'] });
         const User = require('../models/User');
         currentUser = await User.findById(decoded.id).select('name mobile email');
-      } catch (e) {}
+      } catch (e) { }
     }
 
     if (currentUser) {

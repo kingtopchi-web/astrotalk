@@ -12,9 +12,12 @@ import ThemeToggle from '../components/ThemeToggle';
 import { createSocket } from '../utils/socket';
 import FreeCallShareModal from '../components/FreeCallShareModal';
 import BookAppointmentModal from '../components/BookAppointmentModal';
+import { useCall } from '../context/CallContext';
+import { isSelfExpert, SELF_CONSULTATION_MESSAGE, ACTIVE_CALL_BLOCK_MESSAGE } from '../utils/selfExpertCheck';
 
 function Home() {
   const { user } = useAuth();
+  const { activeCall } = useCall();
   const { platformName, platformLogo, heroSlides, homeStats, callSafetyTips, refreshSettings } = usePlatformSettings();
   const brandName = platformName || 'ExpertHub';
 
@@ -212,7 +215,7 @@ function Home() {
       try {
         const config = await fetchFreeChatConfig();
         if (config) setFreeChatStatus(config);
-      } catch (e) {}
+      } catch (e) { }
     };
     loadInitialFreeChat();
   }, [user]);
@@ -234,11 +237,24 @@ function Home() {
       }
 
       if (config && config.enableFreeChat === false) {
-        setFreeChatNotice({
-          type: 'disabled',
-          title: 'Free Chat Unavailable',
-          message: 'Free chat consultation is currently disabled by administrator.'
-        });
+        const isRechargedBlocked = Boolean(
+          config.hasRecharged ||
+          config.reason === 'RECHARGE_ALREADY_DONE' ||
+          user?.hasRechargedWallet
+        );
+        setFreeChatNotice(
+          isRechargedBlocked
+            ? {
+              type: 'already_used',
+              title: 'Free Chat Unavailable',
+              message: 'Free consultation sirf first wallet recharge se pehle available hai.'
+            }
+            : {
+              type: 'disabled',
+              title: 'Free Chat Unavailable',
+              message: 'Free chat consultation is currently disabled by administrator.'
+            }
+        );
         setFreeChatModalOpen(true);
         return;
       }
@@ -265,6 +281,14 @@ function Home() {
   };
 
   const handleSelectExpertForFreeChat = (expertId) => {
+    if (activeCall?.consultationId) {
+      alert(ACTIVE_CALL_BLOCK_MESSAGE);
+      return;
+    }
+    if (isSelfExpert(user, expertId)) {
+      alert(SELF_CONSULTATION_MESSAGE);
+      return;
+    }
     const usedList = freeChatStatus?.usedExpertIds || [];
     const hasUsedToday = Boolean(freeChatStatus?.hasUsedToday);
 
@@ -514,7 +538,7 @@ function Home() {
   const isFreeChatEnabled = freeChatStatus ? freeChatStatus.enableFreeChat !== false : true;
   const isExpertFreeEligible = (expertId) => {
     if (!user || (user.role !== 'USER' && user.role !== 'EXPERT') || !expertId) return false;
-    if (user._id && (user._id === expertId || user._id.toString() === expertId.toString())) return false;
+    if (isSelfExpert(user, expertId)) return false;
     if (!isFreeChatEnabled) return false;
     const usedList = freeChatStatus?.usedExpertIds || [];
     const hasUsedToday = Boolean(freeChatStatus?.hasUsedToday);
@@ -566,6 +590,18 @@ function Home() {
       return;
     }
 
+    if (activeCall?.consultationId) {
+      setNotifyToast(ACTIVE_CALL_BLOCK_MESSAGE);
+      setTimeout(() => setNotifyToast(''), 4000);
+      return;
+    }
+
+    if (isSelfExpert(user, expert)) {
+      setNotifyToast(SELF_CONSULTATION_MESSAGE);
+      setTimeout(() => setNotifyToast(''), 3500);
+      return;
+    }
+
     if (expert.onlineStatus !== 'online') {
       setNotifyToast(`${expert.name || 'Expert'} is currently offline. Please send a connect notification.`);
       setTimeout(() => setNotifyToast(''), 3500);
@@ -574,13 +610,13 @@ function Home() {
 
     setSelectedExpert(expert);
     setCallType(type);
-    
+
     const curBal = await fetchUserWallet();
-    const rate = type === 'video' 
+    const rate = type === 'video'
       ? Math.max(20, expert.rates?.video || expert.pricePerMinute || 20)
-      : type === 'audio' 
-      ? Math.max(10, expert.rates?.audio || expert.pricePerMinute || 10)
-      : Math.max(5, expert.rates?.chat || expert.pricePerMinute || 5);
+      : type === 'audio'
+        ? Math.max(10, expert.rates?.audio || expert.pricePerMinute || 10)
+        : Math.max(5, expert.rates?.chat || expert.pricePerMinute || 5);
 
     // If audio and user has free consultation eligibility for this expert today, allow starting without balance!
     const isFreeCallEligible = type === 'audio' && isExpertFreeEligible(expert._id);
@@ -642,7 +678,7 @@ function Home() {
           getApiUrl('/messages/conversations'),
           { expertId: selectedExpert._id },
           { headers }
-        ).catch(() => {});
+        ).catch(() => { });
         navigate('/messages');
       } else {
         navigate(`/live/${consultationId}?type=${callType}`);
@@ -680,7 +716,7 @@ function Home() {
         try {
           const u = JSON.parse(localStorage.getItem('user'));
           userRole = u?.role;
-        } catch (e) {}
+        } catch (e) { }
       }
       if (userRole && userRole !== 'USER' && userRole !== 'EXPERT') return;
 
@@ -691,7 +727,7 @@ function Home() {
         if (Array.isArray(res.data)) {
           setSavedExpertIds(new Set(res.data.map(exp => (typeof exp === 'object' ? exp._id : exp))));
         }
-      } catch {}
+      } catch { }
     };
     fetchSaved();
   }, [user]);
@@ -709,7 +745,7 @@ function Home() {
       try {
         const u = JSON.parse(localStorage.getItem('user'));
         userRole = u?.role;
-      } catch (e) {}
+      } catch (e) { }
     }
     if (userRole && userRole !== 'USER' && userRole !== 'EXPERT') return;
 
@@ -792,7 +828,7 @@ function Home() {
 
                 {/* Action CTA Buttons - Positioned on Top-Left in the Hero Space */}
                 <div className="pt-2 sm:pt-3 flex flex-col sm:flex-row items-center justify-center md:justify-start gap-2.5 sm:gap-3 w-full max-w-[340px] xs:max-w-[380px] sm:max-w-none mx-auto md:mx-0">
-                  <button 
+                  <button
                     onClick={handleStartFreeChatClick}
                     className="w-full sm:w-auto py-3 sm:py-3.5 px-6 sm:px-7 bg-primary text-slate-950 rounded-full font-heading font-black text-sm xs:text-base sm:text-lg hover:bg-primary-light transition-all flex items-center justify-center gap-2.5 group cursor-pointer shadow-lg hover:shadow-primary/30 active:scale-98 whitespace-nowrap"
                   >
@@ -802,7 +838,7 @@ function Home() {
 
                   {/* Become an Expert button */}
                   {user?.role !== 'EXPERT' && (
-                    <button 
+                    <button
                       onClick={() => navigate('/expert/register')}
                       className="w-full sm:w-auto py-3 sm:py-3.5 px-6 sm:px-7 bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-2 border-primary hover:bg-primary/10 rounded-full font-heading font-bold text-sm xs:text-base sm:text-lg transition-all flex items-center justify-center gap-2.5 group cursor-pointer shadow-xs hover:shadow-md active:scale-98 whitespace-nowrap"
                     >
@@ -849,8 +885,8 @@ function Home() {
 
               {/* Right Image area - Single Image Scrolling Carousel for Both Mobile & Desktop */}
               <div className="flex-1 relative w-full flex flex-col items-center justify-center mt-0 order-1 md:order-2">
-                
-                <div 
+
+                <div
                   className="relative w-full max-w-full md:max-w-[580px] lg:max-w-[640px] xl:max-w-[700px] select-none mx-auto"
                   onTouchStart={handleHeroTouchStart}
                   onTouchMove={handleHeroTouchMove}
@@ -859,22 +895,22 @@ function Home() {
                   {/* Single Image Carousel Container - Soft rounded corners on mobile with slight margin, grand card on desktop */}
                   <div className="relative w-full h-[235px] xs:h-[265px] sm:h-[300px] md:h-[370px] lg:h-[420px] xl:h-[450px] rounded-xl sm:rounded-2xl md:rounded-3xl overflow-hidden border-2 sm:md:border-3.5 border-primary shadow-md md:shadow-[0_16px_36px_rgba(247,200,60,0.35)] bg-surface-card">
                     {/* Horizontal sliding track */}
-                    <div 
+                    <div
                       className="flex h-full transition-transform duration-600 ease-out"
                       style={{ transform: `translateX(-${currentHeroImgIndex * 100}%)` }}
                     >
                       {activeHeroSlides.map((slide, idx) => {
                         const hasLink = Boolean(slide?.link && slide.link.trim());
                         return (
-                          <div 
-                            key={idx} 
+                          <div
+                            key={idx}
                             onClick={() => handleHeroSlideClick(slide)}
                             className={`w-full h-full shrink-0 relative ${hasLink ? 'cursor-pointer group' : ''}`}
                             title={hasLink ? `Click to open: ${slide.link}` : (slide?.title || '')}
                           >
-                            <img 
-                              src={resolveHeroImageUrl(slide.image)} 
-                              alt={slide.title || ''} 
+                            <img
+                              src={resolveHeroImageUrl(slide.image)}
+                              alt={slide.title || ''}
                               className={`w-full h-full object-cover object-center ${hasLink ? 'group-hover:scale-[1.02] transition-transform duration-500' : ''}`}
                               draggable={false}
                               onError={(e) => {
@@ -944,7 +980,7 @@ function Home() {
 
                   {/* Action CTA Buttons (Mobile View only - On Desktop they are in the Top-Left Hero Space) */}
                   <div className="pt-3 sm:pt-4 flex md:hidden flex-col items-center gap-2.5 sm:gap-3 w-full max-w-[340px] xs:max-w-[380px] sm:max-w-[420px] mx-auto">
-                    <button 
+                    <button
                       onClick={handleStartFreeChatClick}
                       className="w-full py-3 sm:py-3.5 px-6 bg-primary text-slate-950 rounded-full font-heading font-black text-sm xs:text-base sm:text-lg hover:bg-primary-light transition-all flex items-center justify-center gap-2.5 group cursor-pointer shadow-lg hover:shadow-primary/30 active:scale-98 whitespace-nowrap"
                     >
@@ -954,7 +990,7 @@ function Home() {
 
                     {/* Become an Expert button - Matches width & height for clean symmetry */}
                     {user?.role !== 'EXPERT' && (
-                      <button 
+                      <button
                         onClick={() => navigate('/expert/register')}
                         className="w-full py-3 sm:py-3.5 px-6 bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-2 border-primary hover:bg-primary/10 rounded-full font-heading font-bold text-sm xs:text-base sm:text-lg transition-all flex items-center justify-center gap-2.5 group cursor-pointer shadow-xs hover:shadow-md active:scale-98 whitespace-nowrap"
                       >
@@ -970,16 +1006,16 @@ function Home() {
                     <div className="grid grid-cols-2 gap-y-5 gap-x-3.5">
                       {/* Database Categories */}
                       {dbCategories.map((cat) => (
-                        <button 
-                          key={cat._id} 
+                        <button
+                          key={cat._id}
                           type="button"
                           onClick={() => navigate(`/category/${cat._id}`)}
                           className="flex flex-col items-center justify-center gap-2 p-1 group cursor-pointer active:scale-95 transition-all text-center"
                         >
                           <div className="w-[135px] h-[135px] xs:w-[150px] xs:h-[150px] sm:w-[160px] sm:h-[160px] rounded-full overflow-hidden shadow-xl border-3 sm:border-4 border-white ring-2 ring-white/30 group-hover:border-primary group-hover:scale-105 transition-all duration-300 bg-slate-800">
-                            <img 
-                              src={getCatImage(cat)} 
-                              alt={cat.name} 
+                            <img
+                              src={getCatImage(cat)}
+                              alt={cat.name}
                               className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
                             />
                           </div>
@@ -1029,7 +1065,7 @@ function Home() {
                   </button>
                 </div>
 
-                <button 
+                <button
                   onClick={() => navigate('/categories')}
                   className="text-primary font-semibold text-xs sm:text-sm hover:text-primary-dark flex items-center gap-0.5 transition-colors cursor-pointer ml-1"
                 >
@@ -1039,23 +1075,23 @@ function Home() {
             </div>
 
             {/* Scrollable Categories List */}
-            <div 
+            <div
               ref={categoryScrollRef}
               className="flex gap-3.5 sm:gap-4.5 overflow-x-auto pb-3 pt-1 scroll-smooth snap-x snap-mandatory hide-scrollbar"
               style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
             >
               {/* Database Categories */}
               {dbCategories.map((cat) => (
-                <button 
-                  key={cat._id} 
+                <button
+                  key={cat._id}
                   type="button"
                   onClick={() => navigate(`/category/${cat._id}`)}
                   className="flex flex-col items-center min-w-[125px] sm:min-w-[145px] md:min-w-[155px] shrink-0 gap-3 p-3.5 sm:p-4.5 rounded-2xl border transition-all duration-200 group snap-start cursor-pointer bg-surface-muted hover:bg-surface border-border/70 hover:border-primary/40 hover:shadow-sm"
                 >
                   <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-22 md:h-22 rounded-full overflow-hidden shadow-sm border-2 border-border/80 group-hover:border-primary/60 group-hover:scale-105 transition-all duration-300">
-                    <img 
-                      src={getCatImage(cat)} 
-                      alt={cat.name} 
+                    <img
+                      src={getCatImage(cat)}
+                      alt={cat.name}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -1197,7 +1233,7 @@ function Home() {
         <section className="bg-surface-muted py-8 sm:py-12 md:py-14 border-y border-border">
           <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-center">
-              
+
               {/* Left Column: Title, Rating & Pagination */}
               <div className="lg:col-span-5 flex flex-col justify-center space-y-3.5 sm:space-y-4 text-left">
                 <span className="text-secondary font-bold text-xs uppercase tracking-widest font-heading">
@@ -1263,7 +1299,7 @@ function Home() {
               {/* Right Column: Review Card */}
               <div className="lg:col-span-7">
                 {testimonials.length > 0 && (
-                  <div 
+                  <div
                     onTouchStart={handleTouchStart}
                     onTouchMove={handleTouchMove}
                     onTouchEnd={handleTouchEnd}
@@ -1317,7 +1353,7 @@ function Home() {
         {/* SEO & INFORMATIONAL EDITORIAL SECTION (Responsive Cards Concept) */}
         <section className="border-t border-border bg-surface-muted/40 dark:bg-background py-8 sm:py-12 md:py-14">
           <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 sm:space-y-10">
-            
+
             {/* SECTION 1: HEADER & INSTANT MODES OF CONSULTATION */}
             <div className="space-y-4">
               {/* Title */}
@@ -1592,23 +1628,22 @@ function Home() {
                                 isClaimedWithExpert
                                   ? 'You have already used your 1-time free consultation with this expert.'
                                   : isDailyLimitReached
-                                  ? 'Daily free consultation limit reached. Available tomorrow!'
-                                  : `Audio Free (${freeChatStatus?.freeChatDurationMinutes || 1}m)`
+                                    ? 'Daily free consultation limit reached. Available tomorrow!'
+                                    : `Audio Free (${freeChatStatus?.freeChatDurationMinutes || 1}m)`
                               }
-                              className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl font-bold text-[11px] sm:text-xs transition-all shadow-xs flex items-center gap-1 shrink-0 ${
-                                isAvailableToday
-                                  ? 'bg-primary text-background hover:bg-primary-light cursor-pointer'
-                                  : 'bg-surface-variant text-on-surface-variant opacity-60 cursor-not-allowed'
-                              }`}
+                              className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl font-bold text-[11px] sm:text-xs transition-all shadow-xs flex items-center gap-1 shrink-0 ${isAvailableToday
+                                ? 'bg-primary text-background hover:bg-primary-light cursor-pointer'
+                                : 'bg-surface-variant text-on-surface-variant opacity-60 cursor-not-allowed'
+                                }`}
                             >
                               <span>
                                 {startingFreeChat
                                   ? 'Connecting...'
                                   : isClaimedWithExpert
-                                  ? 'Call Used'
-                                  : isDailyLimitReached
-                                  ? 'Available Tomorrow'
-                                  : `Audio Free (${freeChatStatus?.freeChatDurationMinutes || 1}m)`}
+                                    ? 'Call Used'
+                                    : isDailyLimitReached
+                                      ? 'Available Tomorrow'
+                                      : `Audio Free (${freeChatStatus?.freeChatDurationMinutes || 1}m)`}
                               </span>
                             </button>
                           );
@@ -1649,16 +1684,16 @@ function Home() {
             <div className="p-3.5 sm:p-4 border-b border-border flex items-center justify-between">
               <h3 className="font-bold text-base sm:text-lg text-on-background flex items-center gap-2">
                 {callType === 'video' ? (
-                  <Video size={18} className="text-warning"/>
+                  <Video size={18} className="text-warning" />
                 ) : callType === 'audio' ? (
-                  <Phone size={18} className="text-emerald-500"/>
+                  <Phone size={18} className="text-emerald-500" />
                 ) : (
                   <MessageSquare size={18} className="text-primary" />
                 )}
                 <span>Instant {callType === 'video' ? 'Video Call' : callType === 'audio' ? 'Voice Call' : 'Chat'} with {selectedExpert.name}</span>
               </h3>
-              <button 
-                onClick={() => setShowCallModal(false)} 
+              <button
+                onClick={() => setShowCallModal(false)}
                 className="text-on-surface-variant hover:text-on-background p-1 rounded-lg transition-colors cursor-pointer"
               >
                 <X size={20} />
@@ -1741,8 +1776,8 @@ function Home() {
                   मैं <strong className="text-on-background">नियम व सुरक्षा दिशानिर्देश</strong> स्वीकार करता/करती हूँ (I accept Terms & Safety Guidelines)
                 </span>
               </label>
-              
-              <button 
+
+              <button
                 onClick={handleInitiateSessionClick}
                 disabled={processingPayment || !acceptedTerms}
                 className="w-full bg-primary text-slate-950 font-bold py-2.5 sm:py-3 rounded-xl hover:bg-primary-light transition-colors disabled:opacity-50 shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer disabled:cursor-not-allowed"
@@ -1770,7 +1805,7 @@ function Home() {
       {showShortfallModal && shortfallData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="bg-surface-card dark:bg-slate-900 border border-border rounded-2xl max-w-md w-full p-6 shadow-2xl relative">
-            <button 
+            <button
               onClick={() => setShowShortfallModal(false)}
               className="absolute top-4 right-4 text-on-surface-variant hover:text-on-background p-1 rounded-lg cursor-pointer"
             >

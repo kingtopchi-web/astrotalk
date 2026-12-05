@@ -11,6 +11,7 @@ const ContactInquiry = require('../models/ContactInquiry');
 const ExpertDocument = require('../models/ExpertDocument');
 const Review = require('../models/Review');
 const { getRequirementsForCategory } = require('../utils/documentRequirementsHelper');
+const { invalidatePublicSettingsCache } = require('./userController');
 
 exports.getSettings = async (req, res) => {
   try {
@@ -38,6 +39,14 @@ exports.updateSettings = async (req, res) => {
       { $set: updateData },
       { new: true, upsert: true }
     );
+    invalidatePublicSettingsCache();
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('platform_settings_updated', {
+        platformName: settings.platformName,
+        platformLogo: settings.platformLogo,
+      });
+    }
     res.json(settings);
   } catch (error) {
     res.status(500).json({ message: 'Error updating settings', error: error.message });
@@ -75,28 +84,146 @@ exports.getAllPayments = async (req, res) => {
   }
 };
 
+const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 exports.getAllTransactions = async (req, res) => {
   try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 20;
-    const skip = (page - 1) * limit;
+    const isExport = req.query.export === 'true';
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = isExport ? 5000 : Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const skip = isExport ? 0 : (page - 1) * limit;
 
-    let query = {};
-    if (req.query.type) query.type = req.query.type;
+    const andConditions = [];
 
-    const rawTransactions = await WalletTransaction.find(query)
-      .populate('consultation')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    const type = String(req.query.type || '').trim().toUpperCase();
+    if (type && type !== 'ALL') {
+      andConditions.push({ type });
+    }
+
+    const status = String(req.query.status || '').trim().toUpperCase();
+    if (status && status !== 'ALL') {
+      andConditions.push({ status });
+    }
+
+    const transactionType = String(req.query.transactionType || '').trim().toUpperCase();
+    if (transactionType && transactionType !== 'ALL') {
+      andConditions.push({ transactionType });
+    }
+
+    const ownerType = String(req.query.ownerType || '').trim().toUpperCase();
+    if (ownerType === 'USER') {
+      const userIds = await User.find({}).distinct('_id');
+      andConditions.push({ user: { $in: userIds } });
+    } else if (ownerType === 'EXPERT') {
+      const expertIds = await Expert.find({}).distinct('_id');
+      andConditions.push({ user: { $in: expertIds } });
+    }
+
+    const startDateRaw = String(req.query.startDate || '').trim();
+    const endDateRaw = String(req.query.endDate || '').trim();
+    if (startDateRaw || endDateRaw) {
+      const dateFilter = {};
+      if (startDateRaw) {
+        const start = new Date(startDateRaw);
+        if (!Number.isNaN(start.getTime())) {
+          start.setHours(0, 0, 0, 0);
+          dateFilter.$gte = start;
+        }
+      }
+      if (endDateRaw) {
+        const end = new Date(endDateRaw);
+        if (!Number.isNaN(end.getTime())) {
+          end.setHours(23, 59, 59, 999);
+          dateFilter.$lte = end;
+        }
+      }
+      if (Object.keys(dateFilter).length > 0) {
+        andConditions.push({ createdAt: dateFilter });
+      }
+    }
+
+    const minAmount = req.query.minAmount !== undefined && req.query.minAmount !== '' ? Number(req.query.minAmount) : null;
+    const maxAmount = req.query.maxAmount !== undefined && req.query.maxAmount !== '' ? Number(req.query.maxAmount) : null;
+    if ((minAmount !== null && !Number.isNaN(minAmount)) || (maxAmount !== null && !Number.isNaN(maxAmount))) {
+      const amountFilter = {};
+      if (minAmount !== null && !Number.isNaN(minAmount)) amountFilter.$gte = minAmount;
+      if (maxAmount !== null && !Number.isNaN(maxAmount)) amountFilter.$lte = maxAmount;
+      andConditions.push({ amount: amountFilter });
+    }
+
+    const searchRaw = String(req.query.search || '').trim();
+    if (searchRaw) {
+      const regex = new RegExp(escapeRegex(searchRaw), 'i');
+      const [matchedSearchUsers, matchedSearchExperts] = await Promise.all([
+        ownerType === 'EXPERT'
+          ? []
+          : User.find({ $or: [{ name: regex }, { email: regex }, { phone: regex }] }).distinct('_id'),
+        ownerType === 'USER'
+          ? []
+          : Expert.find({ $or: [{ name: regex }, { email: regex }, { phone: regex }] }).distinct('_id')
+      ]);
+
+      const searchOr = [
+        { description: regex },
+        { razorpayOrderId: regex },
+        { razorpayPaymentId: regex },
+        { internalTransactionId: regex },
+        { providerOrderId: regex },
+        { providerPaymentId: regex },
+        { couponCode: regex },
+        { transactionType: regex }
+      ];
+
+      const matchedOwnerIds = [...matchedSearchUsers, ...matchedSearchExperts];
+      if (matchedOwnerIds.length > 0) {
+        searchOr.push({ user: { $in: matchedOwnerIds } });
+      }
+
+      const numericSearch = Number(searchRaw);
+      if (!Number.isNaN(numericSearch) && searchRaw !== '') {
+        searchOr.push({ amount: numericSearch });
+      }
+
+      if (/^[a-fA-F0-9]{24}$/.test(searchRaw)) {
+        searchOr.push({ _id: searchRaw });
+      }
+
+      andConditions.push({ $or: searchOr });
+    }
+
+    const query = andConditions.length > 0 ? { $and: andConditions } : {};
+
+    const sortDir = String(req.query.sortOrder || 'desc').toLowerCase() === 'asc' ? 1 : -1;
+    const allowedSortFields = new Set(['createdAt', 'amount', 'type', 'status']);
+    const sortField = allowedSortFields.has(req.query.sortBy) ? req.query.sortBy : 'createdAt';
+
+    const [rawTransactions, total, summaryAgg, distinctTxTypes] = await Promise.all([
+      WalletTransaction.find(query)
+        .populate('consultation', 'type duration startTime status')
+        .sort({ [sortField]: sortDir, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      WalletTransaction.countDocuments(query),
+      WalletTransaction.aggregate([
+        { $match: query },
+        {
+          $group: {
+            _id: '$type',
+            totalAmount: { $sum: '$amount' },
+            count: { $sum: 1 }
+          }
+        }
+      ]),
+      WalletTransaction.distinct('transactionType')
+    ]);
 
     // WalletTransaction.user can reference either a User or an Expert account
     const ownerIds = [...new Set(rawTransactions.map(t => t.user?.toString()).filter(Boolean))];
     const [matchedUsers, matchedExperts] = ownerIds.length > 0
       ? await Promise.all([
-          User.find({ _id: { $in: ownerIds } }).select('name email role').lean(),
-          Expert.find({ _id: { $in: ownerIds } }).select('name email').lean()
+          User.find({ _id: { $in: ownerIds } }).select('name email phone role').lean(),
+          Expert.find({ _id: { $in: ownerIds } }).select('name email phone').lean()
         ])
       : [[], []];
 
@@ -115,14 +242,37 @@ exports.getAllTransactions = async (req, res) => {
       };
     });
 
-    const total = await WalletTransaction.countDocuments(query);
+    const summary = {
+      creditTotal: 0,
+      creditCount: 0,
+      debitTotal: 0,
+      debitCount: 0,
+      refundTotal: 0,
+      refundCount: 0
+    };
+    summaryAgg.forEach((item) => {
+      if (item._id === 'CREDIT') {
+        summary.creditTotal = Number((item.totalAmount || 0).toFixed(2));
+        summary.creditCount = item.count || 0;
+      } else if (item._id === 'DEBIT') {
+        summary.debitTotal = Number((item.totalAmount || 0).toFixed(2));
+        summary.debitCount = item.count || 0;
+      } else if (item._id === 'REFUND') {
+        summary.refundTotal = Number((item.totalAmount || 0).toFixed(2));
+        summary.refundCount = item.count || 0;
+      }
+    });
 
     res.json({
       data: transactions,
       page,
       limit,
       total,
-      totalPages: Math.ceil(total / limit)
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      summary,
+      filterOptions: {
+        transactionTypes: distinctTxTypes.filter(Boolean).sort()
+      }
     });
   } catch (error) {
     res.status(500).json({ message: 'Error fetching transactions', error: error.message });
@@ -132,7 +282,7 @@ exports.getAllTransactions = async (req, res) => {
 exports.getRevenue = async (req, res) => {
   try {
     const revenueStats = await Consultation.aggregate([
-      { $match: { status: 'completed' } },
+      { $match: { status: 'completed', paymentStatus: 'paid' } },
       {
         $group: {
           _id: null,
@@ -146,7 +296,7 @@ exports.getRevenue = async (req, res) => {
     
     // Also get revenue grouped by month
     const monthlyRevenue = await Consultation.aggregate([
-      { $match: { status: 'completed' } },
+      { $match: { status: 'completed', paymentStatus: 'paid' } },
       {
         $group: {
           _id: { $month: "$createdAt" },
@@ -158,7 +308,7 @@ exports.getRevenue = async (req, res) => {
     ]);
 
     // Get recent consultations for details table
-    const recentConsultations = await Consultation.find({ status: 'completed' })
+    const recentConsultations = await Consultation.find({ status: 'completed', paymentStatus: 'paid' })
       .sort({ createdAt: -1 })
       .limit(10);
 
@@ -619,7 +769,7 @@ exports.approveUserBankDetails = async (req, res) => {
         title: 'Marketplace Bank Passbook Approved',
         message: 'Your bank passbook and account details have been verified and approved by Administrator. Marketplace payouts are now enabled.',
         actionText: 'View Earnings',
-        link: '/seller/dashboard',
+        link: '/marketplace/seller?tab=earnings',
         type: 'bank_verified',
         badge: 'Verified'
       }, io).catch(() => {});
@@ -684,7 +834,7 @@ exports.rejectUserBankDetails = async (req, res) => {
         title: 'Bank Passbook Verification Rejected',
         message: `Your bank verification was rejected. Reason: ${reason.trim()}. Please re-upload a clear passbook or cancelled cheque copy.`,
         actionText: 'Update Bank Details',
-        link: '/seller/dashboard',
+        link: '/marketplace/seller?tab=earnings',
         type: 'bank_rejected',
         badge: 'Rejected'
       }, io).catch(() => {});

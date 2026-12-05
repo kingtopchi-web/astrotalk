@@ -23,6 +23,7 @@ function UserDashboard() {
   const [appointments, setAppointments] = useState([]);
   const [savedExperts, setSavedExperts] = useState([]);
   const [savedExpertsCount, setSavedExpertsCount] = useState(0);
+  const [walletTotalSpent, setWalletTotalSpent] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // Fetch recent appointments and saved experts
@@ -30,7 +31,7 @@ function UserDashboard() {
     const fetchDashboardData = async () => {
       try {
         const token = localStorage.getItem('token');
-        const [aptRes, savedRes, profRes] = await Promise.allSettled([
+        const [aptRes, savedRes, profRes, walletRes] = await Promise.allSettled([
           axios.get(getApiUrl('/bookings/my-bookings'), {
             headers: { Authorization: `Bearer ${token}` }
           }),
@@ -38,6 +39,9 @@ function UserDashboard() {
             headers: { Authorization: `Bearer ${token}` }
           }),
           axios.get(getApiUrl('/user/profile'), {
+            headers: { Authorization: `Bearer ${token}` }
+          }),
+          axios.get(getApiUrl('/wallet'), {
             headers: { Authorization: `Bearer ${token}` }
           })
         ]);
@@ -49,6 +53,9 @@ function UserDashboard() {
         }
         if (profRes.status === 'fulfilled' && profRes.value.data && updateUser) {
           updateUser(profRes.value.data);
+        }
+        if (walletRes.status === 'fulfilled' && walletRes.value.data?.totalSpent !== undefined) {
+          setWalletTotalSpent(Number(walletRes.value.data.totalSpent || 0));
         }
       } catch (err) {
         console.error(err);
@@ -84,7 +91,10 @@ function UserDashboard() {
     `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=2563EB&color=fff&size=150`;
   
   const upcomingCount = appointments.filter(a => ['scheduled', 'ongoing'].includes(a.status)).length;
-  const totalSpent = appointments.filter(a => a.status === 'completed').reduce((sum, a) => sum + (a.cost || 0), 0);
+  const consultationAndGiftSpent = appointments
+    .filter(a => a.status === 'completed' || Number(a.giftAmount) > 0)
+    .reduce((sum, a) => sum + (a.status === 'completed' && !a.isFree ? Number(a.cost || 0) : 0) + Number(a.giftAmount || 0), 0);
+  const totalSpent = walletTotalSpent !== null ? walletTotalSpent : consultationAndGiftSpent;
   const recentAppointments = appointments.slice(0, 4);
 
   return (
@@ -173,14 +183,14 @@ function UserDashboard() {
           </div>
 
           {/* Card 2 */}
-          <div className="bg-surface p-4 sm:p-5 rounded-xl shadow-sm border border-border-color flex flex-col justify-between hover:shadow-md transition-shadow">
-            <div className="flex items-start gap-3.5">
+          <div className="bg-surface p-4 sm:p-5 rounded-xl shadow-sm border border-border-color flex flex-col justify-between hover:shadow-md transition-shadow min-w-0 overflow-hidden">
+            <div className="flex items-start gap-3.5 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 shrink-0">
                 <Wallet size={20} />
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-on-surface/60 mb-0.5">Total Spent</p>
-                <h3 className="text-2xl sm:text-3xl font-bold text-on-surface">₹{Number(totalSpent).toFixed(2)}</h3>
+                <h3 className="text-2xl sm:text-3xl font-bold text-on-surface break-all leading-tight">₹{Number(totalSpent).toFixed(2)}</h3>
               </div>
             </div>
             <Link to="/wallet" className="text-primary text-xs sm:text-sm font-semibold mt-4 inline-flex items-center gap-1 hover:text-primary">

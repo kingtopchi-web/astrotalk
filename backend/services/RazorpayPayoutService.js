@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const accountService = require('./RazorpayAccountService');
 const PayoutTransaction = require('../models/PayoutTransaction');
 const Expert = require('../models/Expert');
+const User = require('../models/User');
+const Setting = require('../models/Setting');
 
 class RazorpayPayoutService {
   /**
@@ -36,17 +38,18 @@ class RazorpayPayoutService {
   }
 
   /**
-   * Create or fetch Razorpay Contact for an expert
+   * Create or fetch Razorpay Contact for an expert or marketplace seller
    */
-  async getOrCreateContact({ expert, accountCode }) {
+  async getOrCreateContact({ expert, accountCode, isUserRecipient = false }) {
     const contactPayload = {
-      name: expert.name || 'Expert Provider',
-      email: expert.email || `expert_${expert._id}@experthub.internal`,
+      name: expert.name || (isUserRecipient ? 'Marketplace Seller' : 'Expert Provider'),
+      email: expert.email || `${isUserRecipient ? 'user' : 'expert'}_${expert._id}@experthub.internal`,
       contact: (expert.phone || expert.mobile || '9999999999').replace(/[^0-9]/g, '').slice(-10),
       type: 'vendor',
-      reference_id: `EXP_${expert._id}`,
+      reference_id: `${isUserRecipient ? 'USR' : 'EXP'}_${expert._id}`,
       notes: {
-        expertId: expert._id.toString(),
+        recipientId: expert._id.toString(),
+        recipientModel: isUserRecipient ? 'User' : 'Expert',
         accountCode
       }
     };
@@ -101,39 +104,60 @@ class RazorpayPayoutService {
   /**
    * Initiate idempotent payout with selected account
    */
-  async initiatePayout({ expertId, amount, overrideAccountCode = null, notes = {}, adminUser = null, existingPayoutId = null }) {
-    if (!amount || amount < 100) {
-      throw new Error('Minimum payout amount is ₹100');
+  async initiatePayout({ expertId, recipientModel = null, amount, overrideAccountCode = null, notes = {}, adminUser = null, existingPayoutId = null }) {
+    const globalSetting = await Setting.findOne({ singletonKey: 'GLOBAL_SETTINGS' }).select('minPayoutAmount').lean();
+    const minAllowedPayout = Math.max(1, Number(globalSetting?.minPayoutAmount ?? 100));
+
+    // Resolve existing PayoutTransaction first if present so penny-drop-adjusted net amounts pass cleanly
+    let payoutRecord = null;
+    if (existingPayoutId) {
+      payoutRecord = await PayoutTransaction.findById(existingPayoutId);
     }
 
-    const expert = await Expert.findById(expertId);
-    if (!expert) throw new Error('Expert not found');
+    const effectiveRequestedAmount = payoutRecord ? Number(payoutRecord.amount || amount) : Number(amount);
+    if (!effectiveRequestedAmount || effectiveRequestedAmount < minAllowedPayout) {
+      throw new Error(`Minimum payout amount is ₹${minAllowedPayout}`);
+    }
+    if (!amount || Number(amount) < 1) {
+      throw new Error('Minimum transferable payout amount via Razorpay is ₹1');
+    }
+
+    const resolvedModel = recipientModel || payoutRecord?.recipientModel || null;
+    let recipient = null;
+    let isUserRecipient = resolvedModel === 'User';
+
+    if (isUserRecipient) {
+      recipient = await User.findById(expertId);
+    } else {
+      recipient = await Expert.findById(expertId);
+      if (!recipient) {
+        recipient = await User.findById(expertId);
+        if (recipient) isUserRecipient = true;
+      }
+    }
+
+    if (!recipient) throw new Error(isUserRecipient ? 'Seller user account not found' : 'Expert not found');
+    const expert = recipient;
 
     const bankDetails = expert.bankDetails;
     if (!bankDetails || bankDetails.verificationStatus !== 'APPROVED') {
-      throw new Error('Expert bank details are not approved by Admin. Payouts require approved bank credentials.');
+      throw new Error(`${isUserRecipient ? 'Seller' : 'Expert'} bank details are not approved by Admin. Payouts require approved bank credentials.`);
     }
 
     const holderName = (bankDetails.accountName || bankDetails.accountHolderName || expert.name || '').trim();
     if (!bankDetails.accountNumber || !bankDetails.ifscCode || !holderName) {
-      throw new Error('Incomplete bank details on expert record (missing account number, IFSC, or account holder name).');
+      throw new Error(`Incomplete bank details on ${isUserRecipient ? 'seller' : 'expert'} record (missing account number, IFSC, or account holder name).`);
     }
 
     const cleanIfsc = (bankDetails.ifscCode || '').replace(/\s+/g, '').toUpperCase();
     const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
     if (!ifscRegex.test(cleanIfsc)) {
-      throw new Error(`Invalid IFSC code format "${bankDetails.ifscCode}". Indian bank IFSC codes must be 11 characters (e.g., HDFC0001234 or Razorpay Test IFSC RAZR0000001). Please update in Expert Settings or use 'Mark Paid Manually'.`);
+      throw new Error(`Invalid IFSC code format "${bankDetails.ifscCode}". Indian bank IFSC codes must be 11 characters (e.g., HDFC0001234 or Razorpay Test IFSC RAZR0000001). Please update or use 'Mark Paid'.`);
     }
 
     // Resolve payout account
     const payoutAccount = await accountService.getDefaultPayoutAccount(overrideAccountCode);
     const accountCode = payoutAccount.accountCode;
-
-    // Use existing PayoutTransaction record or create a new one
-    let payoutRecord;
-    if (existingPayoutId) {
-      payoutRecord = await PayoutTransaction.findById(existingPayoutId);
-    }
 
     const internalTransactionId = payoutRecord?.internalTransactionId || `PAYOUT_${Date.now()}_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const idempotencyKey = payoutRecord?.idempotencyKey || `IDEMP_${expertId}_${Math.round(amount)}_${Date.now()}`;
@@ -177,7 +201,7 @@ class RazorpayPayoutService {
 
     try {
       // 1. Create or get Contact
-      const contact = await this.getOrCreateContact({ expert, accountCode });
+      const contact = await this.getOrCreateContact({ expert, accountCode, isUserRecipient });
       payoutRecord.providerContactId = contact.id;
 
       // 2. Create Fund Account

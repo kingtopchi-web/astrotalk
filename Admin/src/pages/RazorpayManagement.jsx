@@ -942,7 +942,31 @@ export default function RazorpayManagement() {
                             </div>
                           </td>
                           <td className="px-5 py-4 whitespace-nowrap align-middle">
-                            <span className="text-base font-black text-slate-900">₹{Number(p.amount).toLocaleString('en-IN')}</span>
+                            {(() => {
+                              const hasPenny = Boolean(
+                                p.pennyDropConfirmed ||
+                                p.pennyDropTransactionRef ||
+                                p.pennyDropDeducted > 0 ||
+                                p.notes?.pennyDropInitiatedAt
+                              );
+                              const pennyDeduct = hasPenny ? Math.min(p.pennyDropAmount || 1, p.amount || 0) : 0;
+                              const netPayable = hasPenny
+                                ? Math.max(0, p.remainingAmount !== undefined ? p.remainingAmount : Number(p.amount) - pennyDeduct)
+                                : Number(p.amount);
+
+                              return (
+                                <div>
+                                  <span className="text-base font-black text-slate-900">
+                                    ₹{Number(netPayable).toLocaleString('en-IN')}
+                                  </span>
+                                  {pennyDeduct > 0 && (
+                                    <span className="block text-[10px] font-semibold text-amber-700 mt-0.5">
+                                      Req ₹{Number(p.amount).toLocaleString('en-IN')} • -₹{pennyDeduct} verified
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="px-5 py-4 font-mono text-[11px]">
                             <div className="space-y-1">

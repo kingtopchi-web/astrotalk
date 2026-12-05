@@ -5,12 +5,14 @@ import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { getApiUrl, fetchFreeChatConfig } from '../utils/apiConfig';
 import { safeNavigateBack } from '../utils/navigation';
-import { 
-  BadgeCheck, 
-  MapPin, 
-  Clock, 
-  Star, 
-  Calendar as CalendarIcon, 
+import { useCall } from '../context/CallContext';
+import { isSelfExpert, SELF_CONSULTATION_MESSAGE, ACTIVE_CALL_BLOCK_MESSAGE } from '../utils/selfExpertCheck';
+import {
+  BadgeCheck,
+  MapPin,
+  Clock,
+  Star,
+  Calendar as CalendarIcon,
   MessageSquare,
   ChevronRight,
   Globe,
@@ -36,6 +38,7 @@ function ExpertPublicProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { activeCall } = useCall();
   const [expert, setExpert] = useState(null);
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -69,12 +72,12 @@ function ExpertPublicProfile() {
           setFreeDurationMinutes(cfg.freeChatDurationMinutes);
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
   }, [id]);
 
   const isFreeChatEnabled = freeChatStatus ? freeChatStatus.enableFreeChat !== false : true;
   const isExpertFreeEligible = () => {
-    if (user && user._id && (user._id === id || user._id.toString() === id.toString())) return false;
+    if (isSelfExpert(user, id)) return false;
     if (!isFreeChatEnabled) return false;
     const hasUsedToday = Boolean(freeChatStatus?.hasUsedToday);
     if (hasUsedToday) return false;
@@ -201,6 +204,16 @@ function ExpertPublicProfile() {
       return;
     }
 
+    if (activeCall?.consultationId) {
+      showToast(ACTIVE_CALL_BLOCK_MESSAGE, 'info');
+      return;
+    }
+
+    if (isSelfExpert(user, activeExpert || id)) {
+      showToast(SELF_CONSULTATION_MESSAGE, 'info');
+      return;
+    }
+
     if (activeExpert?.onlineStatus !== 'online') {
       showToast(`${activeExpert?.name || 'Expert'} is currently offline. Please send a connect notification or book a service.`, 'info');
       return;
@@ -212,7 +225,7 @@ function ExpertPublicProfile() {
     }
 
     setCallType(type);
-    
+
     // If eligible for 1-day free audio call, launch free call flow directly
     if (type === 'audio' && isExpertFreeEligible()) {
       setShowFreeCallShareModal(true);
@@ -220,11 +233,11 @@ function ExpertPublicProfile() {
     }
 
     const curBal = await fetchUserWallet();
-    const rate = type === 'video' 
+    const rate = type === 'video'
       ? Math.max(20, activeExpert?.rates?.video || activeExpert?.pricePerMinute || 20)
-      : type === 'audio' 
-      ? Math.max(10, activeExpert?.rates?.audio || activeExpert?.pricePerMinute || 10)
-      : Math.max(5, activeExpert?.rates?.chat || activeExpert?.pricePerMinute || 5);
+      : type === 'audio'
+        ? Math.max(10, activeExpert?.rates?.audio || activeExpert?.pricePerMinute || 10)
+        : Math.max(5, activeExpert?.rates?.chat || activeExpert?.pricePerMinute || 5);
 
     // Require at least 1 minute rate to start
     if (curBal < rate) {
@@ -297,7 +310,7 @@ function ExpertPublicProfile() {
     try {
       setProcessingPayment(true);
       const token = localStorage.getItem('token');
-      if(!token) {
+      if (!token) {
         showToast("Please login first", "error");
         navigate('/login');
         return;
@@ -353,7 +366,7 @@ function ExpertPublicProfile() {
       try {
         const token = localStorage.getItem('token');
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
-        
+
         const [expertRes, servicesRes] = await Promise.all([
           axios.get(getApiUrl(`/user/experts/${id}`), { headers }),
           axios.get(getApiUrl(`/expert-services/public/${id}`))
@@ -401,13 +414,17 @@ function ExpertPublicProfile() {
           ...(data.consultationServices ? { consultationServices: data.consultationServices } : {})
         } : prev);
       });
-    } catch (e) {}
+    } catch (e) { }
     return () => {
       if (socket) socket.disconnect();
     };
   }, [id]);
 
   const handleConsultClick = (type) => {
+    if (isSelfExpert(user, expert || id)) {
+      showToast(SELF_CONSULTATION_MESSAGE, 'info');
+      return;
+    }
     navigate(`/book/${id}`);
   };
 
@@ -447,7 +464,7 @@ function ExpertPublicProfile() {
   const chatRate = Math.max(5, expert.rates?.chat > 0 ? expert.rates.chat : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 5));
   const audioRate = Math.max(10, expert.rates?.audio > 0 ? expert.rates.audio : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 10));
   const videoRate = Math.max(20, expert.rates?.video > 0 ? expert.rates.video : (expert.pricePerMinute > 0 ? expert.pricePerMinute : 20));
-  
+
   // Real or fallback tags
   const expertiseTags = expert.tags?.length > 0 ? expert.tags : [categoryName, subCategoryName, 'Consultation'].filter(Boolean);
   const reviewsCount = reviewsData.total || expert.reviewsCount || 0;
@@ -456,9 +473,9 @@ function ExpertPublicProfile() {
   return (
     <div className="min-h-screen bg-[#fafaf9] flex flex-col font-sans pt-16 md:pt-20">
       <Header />
-      
+
       <main className="flex-1 max-w-screen-2xl mx-auto w-full px-3 sm:px-5 lg:px-6 py-4 md:py-8 pb-24 md:pb-8">
-        
+
         {/* Top-Left Back Button */}
         <div className="flex items-center justify-between mb-3.5 md:hidden">
           <button
@@ -489,7 +506,7 @@ function ExpertPublicProfile() {
 
         {/* Top Profile Card */}
         <div className="bg-white rounded-2xl md:rounded-3xl shadow-sm border border-slate-200/80 p-5 md:p-7 flex flex-col md:flex-row gap-6 md:gap-7 mb-8">
-          
+
           {/* Left: Info */}
           <div className="flex-1 flex flex-col sm:flex-row gap-5 md:gap-6 items-center sm:items-start">
             <div className="relative shrink-0">
@@ -502,16 +519,16 @@ function ExpertPublicProfile() {
                 <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-2 border-white bg-emerald-500 shadow-sm" title="Online"></div>
               )}
             </div>
-            
+
             <div className="flex-1 flex flex-col justify-center text-center sm:text-left">
               <div className="flex items-center justify-center sm:justify-start gap-1.5 text-amber-600 font-bold text-xs uppercase tracking-wider mb-1.5">
                 <BadgeCheck size={16} className="text-amber-500" />
                 <span>Verified Expert</span>
               </div>
-              
+
               <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 mb-1">{expert.name}</h1>
               <p className="text-sm md:text-base text-slate-600 font-medium mb-3.5">{expert.specialty || expert.specialization || `${categoryName} Specialist`}</p>
-              
+
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-y-2 gap-x-4 text-xs text-slate-600 font-medium mb-4">
                 <div className="flex items-center gap-1.5">
                   <Star size={16} className="text-amber-500 fill-amber-500" />
@@ -538,7 +555,7 @@ function ExpertPublicProfile() {
                   </span>
                 </div>
               </div>
-              
+
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-auto">
                 {expertiseTags.map((tag, idx) => (
                   <span key={idx} className="bg-amber-50/80 text-amber-900 border border-amber-200/60 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap">
@@ -560,8 +577,8 @@ function ExpertPublicProfile() {
                 {services.length > 0 && <p className="text-[11px] font-medium text-slate-400">Starting from ₹{Number(Math.min(...services.map(s => s.price))).toFixed(0)}</p>}
               </div>
             </div>
-            
-            <button 
+
+            <button
               onClick={() => {
                 setActiveTab('Services');
                 window.scrollTo({ top: 500, behavior: 'smooth' });
@@ -578,7 +595,7 @@ function ExpertPublicProfile() {
             {expert?.onlineStatus === 'online' ? (
               <>
                 {isExpertServiceAvailable(expert, 'video') ? (
-                  <button 
+                  <button
                     onClick={() => openCallModal('video')}
                     className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-extrabold py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95"
                   >
@@ -603,13 +620,12 @@ function ExpertPublicProfile() {
                 )}
 
                 {isExpertServiceAvailable(expert, 'audio') ? (
-                  <button 
+                  <button
                     onClick={() => openCallModal('audio')}
-                    className={`w-full font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95 ${
-                      isExpertFreeEligible()
-                        ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs animate-pulse ring-1 ring-emerald-400'
-                        : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200'
-                    }`}
+                    className={`w-full font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-2 text-xs cursor-pointer active:scale-95 ${isExpertFreeEligible()
+                      ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs animate-pulse ring-1 ring-emerald-400'
+                      : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200'
+                      }`}
                   >
                     <div className="flex items-center gap-2">
                       <Phone size={15} className={isExpertFreeEligible() ? "text-white" : "text-emerald-600"} />
@@ -637,9 +653,9 @@ function ExpertPublicProfile() {
                     <span className="text-[11px] font-extrabold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Not Available Now</span>
                   </button>
                 )}
-                
+
                 {isExpertServiceAvailable(expert, 'chat') ? (
-                  <button 
+                  <button
                     onClick={() => openCallModal('chat')}
                     className="w-full bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-200 font-bold py-2.5 px-4 rounded-xl transition-all flex items-center justify-between mb-3 text-xs cursor-pointer active:scale-95"
                   >
@@ -695,7 +711,7 @@ function ExpertPublicProfile() {
               </div>
             )}
 
-            {user && user._id !== expert?._id && (
+            {user && !isSelfExpert(user, expert) && (
               <button
                 type="button"
                 onClick={() => setShowReportModal(true)}
@@ -710,21 +726,20 @@ function ExpertPublicProfile() {
 
         {/* Bottom Content Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          
+
           {/* Left Column (Tabs + Details) */}
           <div className="lg:col-span-2">
-            
+
             {/* Tabs */}
             <div className="flex items-center gap-6 border-b border-slate-200 mb-6 overflow-x-auto pb-1">
               {['Services', 'About', 'Availability', 'Sessions', `Reviews & Ratings (${reviewsCount})`].map(tab => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
-                  className={`text-sm font-bold whitespace-nowrap pb-3 border-b-2 transition-colors ${
-                    activeTab === tab 
-                      ? 'border-amber-500 text-amber-600' 
-                      : 'border-transparent text-slate-500 hover:text-slate-800'
-                  }`}
+                  className={`text-sm font-bold whitespace-nowrap pb-3 border-b-2 transition-colors ${activeTab === tab
+                    ? 'border-amber-500 text-amber-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
                 >
                   {tab}
                 </button>
@@ -735,11 +750,11 @@ function ExpertPublicProfile() {
             {activeTab === 'Services' && (
               <div className="space-y-4">
                 {services.length === 0 ? (
-                   <div className="bg-white rounded-3xl p-12 border border-slate-100 shadow-sm text-center">
-                     <Briefcase size={48} className="mx-auto text-slate-300 mb-4" />
-                     <h3 className="text-lg font-bold text-slate-900 mb-2">No active services</h3>
-                     <p className="text-slate-500">This expert has not listed any services yet.</p>
-                   </div>
+                  <div className="bg-white rounded-3xl p-12 border border-slate-100 shadow-sm text-center">
+                    <Briefcase size={48} className="mx-auto text-slate-300 mb-4" />
+                    <h3 className="text-lg font-bold text-slate-900 mb-2">No active services</h3>
+                    <p className="text-slate-500">This expert has not listed any services yet.</p>
+                  </div>
                 ) : (
                   services.map(service => (
                     <div key={service._id} className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col md:flex-row gap-6 hover:shadow-md transition-shadow">
@@ -751,14 +766,20 @@ function ExpertPublicProfile() {
                         <h3 className="text-xl font-bold text-slate-900 mb-2">{service.name}</h3>
                         <p className="text-slate-600 text-sm mb-4">{service.description}</p>
                         <div className="flex items-center gap-4 text-sm font-semibold text-slate-700">
-                          <span className="flex items-center gap-1"><Clock size={16} className="text-slate-400"/> {service.duration} mins</span>
-                          <span className="flex items-center gap-1"><BadgeCheck size={16} className="text-amber-500"/> {service.bookingType} Booking</span>
+                          <span className="flex items-center gap-1"><Clock size={16} className="text-slate-400" /> {service.duration} mins</span>
+                          <span className="flex items-center gap-1"><BadgeCheck size={16} className="text-amber-500" /> {service.bookingType} Booking</span>
                         </div>
                       </div>
                       <div className="flex flex-col items-center justify-center md:border-l border-slate-100 md:pl-6 shrink-0">
                         <p className="text-2xl font-extrabold text-slate-900 mb-4">₹{Number(service.price).toFixed(2)}</p>
-                        <button 
-                          onClick={() => navigate(`/book/${id}?serviceId=${service._id}`)}
+                        <button
+                          onClick={() => {
+                            if (isSelfExpert(user, expert || id)) {
+                              showToast(SELF_CONSULTATION_MESSAGE, 'info');
+                              return;
+                            }
+                            navigate(`/book/${id}?serviceId=${service._id}`);
+                          }}
                           className="w-full md:w-auto bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-white font-bold py-2.5 px-6 rounded-xl transition-all whitespace-nowrap shadow-sm"
                         >
                           Book Now
@@ -772,7 +793,7 @@ function ExpertPublicProfile() {
 
             {activeTab === 'About' && (
               <div className="space-y-10 bg-white rounded-3xl p-8 border border-slate-100 shadow-sm">
-                
+
                 {/* Bio */}
                 {expert.bio && (
                   <div>
@@ -821,7 +842,7 @@ function ExpertPublicProfile() {
                 )}
               </div>
             )}
-            
+
             {(activeTab.startsWith('Reviews') || activeTab.startsWith('Ratings')) && (
               <div className="bg-white rounded-3xl p-8 border border-slate-100 shadow-sm space-y-8">
                 {/* Reviews Header & Distribution Summary */}
@@ -875,50 +896,50 @@ function ExpertPublicProfile() {
                       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
                       .slice(0, 3)
                       .map((rev) => (
-                      <div key={rev._id} className="p-5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <img
-                              src={rev.user?.profileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(rev.user?.name || 'Client')}&background=e2e8f0&color=475569`}
-                              alt={rev.user?.name || 'Client'}
-                              className="w-10 h-10 rounded-full object-cover border border-slate-200"
-                            />
-                            <div>
-                              <h4 className="font-bold text-slate-900 text-sm">{rev.user?.name || 'Verified Client'}</h4>
-                              <p className="text-[11px] text-slate-400 font-medium">
-                                {new Date(rev.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                              </p>
+                        <div key={rev._id} className="p-5 rounded-2xl bg-slate-50 border border-slate-100/80 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={rev.user?.profileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(rev.user?.name || 'Client')}&background=e2e8f0&color=475569`}
+                                alt={rev.user?.name || 'Client'}
+                                className="w-10 h-10 rounded-full object-cover border border-slate-200"
+                              />
+                              <div>
+                                <h4 className="font-bold text-slate-900 text-sm">{rev.user?.name || 'Verified Client'}</h4>
+                                <p className="text-[11px] text-slate-400 font-medium">
+                                  {new Date(rev.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex text-amber-400 gap-0.5">
+                              {[1, 2, 3, 4, 5].map((s) => (
+                                <Star key={s} size={14} className={s <= rev.rating ? 'fill-amber-400 text-amber-400' : 'text-slate-200'} />
+                              ))}
                             </div>
                           </div>
-                          <div className="flex text-amber-400 gap-0.5">
-                            {[1, 2, 3, 4, 5].map((s) => (
-                              <Star key={s} size={14} className={s <= rev.rating ? 'fill-amber-400 text-amber-400' : 'text-slate-200'} />
-                            ))}
-                          </div>
+                          {rev.feedback && (
+                            <p className="text-sm text-slate-700 leading-relaxed font-normal pt-1">
+                              "{rev.feedback}"
+                            </p>
+                          )}
                         </div>
-                        {rev.feedback && (
-                          <p className="text-sm text-slate-700 leading-relaxed font-normal pt-1">
-                            "{rev.feedback}"
-                          </p>
-                        )}
-                      </div>
-                    ))
+                      ))
                   )}
                 </div>
               </div>
             )}
-            
+
             {activeTab !== 'About' && activeTab !== 'Services' && !activeTab.startsWith('Reviews') && !activeTab.startsWith('Ratings') && (
               <div className="bg-white rounded-3xl p-8 border border-slate-100 shadow-sm text-center py-20">
                 <p className="text-slate-500 font-medium text-lg">No data available for {activeTab.toLowerCase()} yet.</p>
               </div>
             )}
-            
+
           </div>
 
           {/* Right Column (Sidebar Widgets) */}
           <div className="space-y-6">
-            
+
             {/* About Expert Widget */}
             <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6">
               <h3 className="text-lg font-bold text-slate-900 mb-6">About the Expert</h3>
@@ -967,7 +988,7 @@ function ExpertPublicProfile() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm sm:max-w-md overflow-hidden border border-slate-100">
             <div className="p-3 sm:p-4 border-b border-slate-100 flex items-center justify-between">
               <h3 className="font-bold text-base sm:text-lg text-slate-900 flex items-center gap-2">
-                {callType === 'video' ? <Video size={18} className="text-amber-500"/> : callType === 'audio' ? <Phone size={18} className="text-emerald-500"/> : <MessageSquare size={18} className="text-amber-500"/>}
+                {callType === 'video' ? <Video size={18} className="text-amber-500" /> : callType === 'audio' ? <Phone size={18} className="text-emerald-500" /> : <MessageSquare size={18} className="text-amber-500" />}
                 Instant {callType === 'video' ? 'Video Call' : callType === 'audio' ? 'Voice Call' : 'Chat'} with {expert.name}
               </h3>
               <button onClick={() => setShowCallModal(false)} className="text-slate-400 hover:text-slate-600 p-1">
@@ -987,7 +1008,7 @@ function ExpertPublicProfile() {
                   </span>
                 </div>
               </div>
-              
+
               {/* Wallet Status Info */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 sm:p-3 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
@@ -1022,8 +1043,8 @@ function ExpertPublicProfile() {
                   <p className="opacity-90 mt-0.5 text-[10px] sm:text-[11px] leading-tight">कॉल तुरंत शुरू होगी। जितनी देर बात होगी, सिर्फ़ उतने समय का पैसा बात खत्म होने पर वॉलेट से कटेगा।</p>
                 </div>
               </div>
-              
-              <button 
+
+              <button
                 onClick={executeSessionBookingAndPayment}
                 disabled={processingPayment}
                 className="w-full bg-amber-500 text-slate-950 font-extrabold py-2.5 sm:py-3 rounded-xl hover:bg-amber-600 transition-colors shadow-sm disabled:opacity-50 flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer"
@@ -1046,7 +1067,7 @@ function ExpertPublicProfile() {
       {showShortfallModal && shortfallData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl relative border border-slate-100">
-            <button 
+            <button
               onClick={() => setShowShortfallModal(false)}
               className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 p-1 rounded-lg"
             >
@@ -1094,13 +1115,12 @@ function ExpertPublicProfile() {
       {/* Toast Notification */}
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 animate-in slide-in-from-bottom-5 duration-300">
-          <div className={`flex items-center gap-3 px-5 py-3.5 rounded-xl shadow-xl text-sm font-semibold border ${
-            toast.type === 'error'
-              ? 'bg-rose-950/90 text-rose-200 border-rose-800 backdrop-blur-md'
-              : toast.type === 'info'
+          <div className={`flex items-center gap-3 px-5 py-3.5 rounded-xl shadow-xl text-sm font-semibold border ${toast.type === 'error'
+            ? 'bg-rose-950/90 text-rose-200 border-rose-800 backdrop-blur-md'
+            : toast.type === 'info'
               ? 'bg-slate-900/95 text-slate-100 border-slate-700 backdrop-blur-md'
               : 'bg-emerald-950/90 text-emerald-200 border-emerald-800 backdrop-blur-md'
-          }`}>
+            }`}>
             <span>{toast.message}</span>
             <button onClick={() => setToast(null)} className="ml-2 text-xs opacity-70 hover:opacity-100">✕</button>
           </div>

@@ -258,6 +258,8 @@ const connectDB = async () => {
 
     await mongoose.connect(uri);
     console.log('MongoDB Connected successfully to Atlas');
+    const { reconcileAllLegacyExpertWallets } = require('./utils/expertWalletSync');
+    reconcileAllLegacyExpertWallets().catch((err) => console.error('Legacy wallet sync warning:', err.message));
   } catch (error) {
     console.error('MongoDB connection error:', error);
     process.exit(1);
@@ -347,6 +349,11 @@ app.set('markExpertClosing', (expertIdStr) => {
 
 io.on('connection', (socket) => {
   console.log(`User connected to socket: ${socket.id}`);
+
+  if (['ADMIN', 'SUPER_ADMIN'].includes((socket.userRole || '').toUpperCase())) {
+    socket.join('role_ADMIN');
+    console.log(`Socket ${socket.id} auto-joined role_ADMIN`);
+  }
   
   // Join a room specific to a user ID to receive direct notifications/messages
   socket.on('join_user', async (userId) => {
@@ -393,7 +400,9 @@ io.on('connection', (socket) => {
   socket.on('join_role', (role) => {
     if (!role) return;
     const upperRole = role.toUpperCase();
-    if (socket.userRole && socket.userRole !== upperRole && socket.userRole !== 'ADMIN') {
+    const rawSocketRole = (socket.userRole || '').toUpperCase();
+    const normalizedSocketRole = rawSocketRole === 'SUPER_ADMIN' ? 'ADMIN' : rawSocketRole;
+    if (normalizedSocketRole && normalizedSocketRole !== upperRole && normalizedSocketRole !== 'ADMIN') {
       console.warn(`Unauthorized join_role attempt by ${socket.id} for role ${role}`);
       return;
     }
@@ -713,6 +722,16 @@ io.on('connection', (socket) => {
     if (data?.roomId) {
       socket.to(`call_room_${data.roomId}`).emit('remote_camera_toggle', {
         camOn: data.camOn
+      });
+    }
+  });
+
+  socket.on('send_call_gift', (data) => {
+    if (data?.roomId && data?.icon) {
+      socket.to(`call_room_${data.roomId}`).emit('receive_call_gift', {
+        icon: data.icon,
+        label: data.label || '',
+        senderName: data.senderName || 'Client'
       });
     }
   });

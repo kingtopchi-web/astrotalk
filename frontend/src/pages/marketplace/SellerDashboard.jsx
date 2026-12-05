@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import {
   Package, PlusCircle, TrendingUp, DollarSign, ShoppingCart,
@@ -14,15 +14,20 @@ import { useAuth } from '../../context/AuthContext';
 export default function SellerDashboard() {
   const { auth } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const validTabs = ['products', 'sales', 'earnings'];
+  const initialTab = validTabs.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'products';
 
   const [dashboardData, setDashboardData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('products'); // 'products' | 'sales' | 'earnings'
+  const [activeTab, setActiveTab] = useState(initialTab); // 'products' | 'sales' | 'earnings'
   const [actionFeedback, setActionFeedback] = useState(null);
   
   // Payout & Bank Details State
   const [payoutStatus, setPayoutStatus] = useState(null);
   const [payoutLoading, setPayoutLoading] = useState(false);
+  const [dismissedRejectedId, setDismissedRejectedId] = useState(() => localStorage.getItem('dismissed_seller_rejected_payout') || '');
   const [showBankModal, setShowBankModal] = useState(false);
   const [bankFormData, setBankFormData] = useState({
     accountName: '',
@@ -38,10 +43,27 @@ export default function SellerDashboard() {
   }, []);
 
   useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam && validTabs.includes(tabParam)) {
+      setActiveTab(tabParam);
+      if (tabParam === 'earnings') {
+        fetchPayoutStatus();
+        fetchDashboard();
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [searchParams, location.key]);
+
+  useEffect(() => {
     if (activeTab === 'earnings') {
       fetchPayoutStatus();
     }
   }, [activeTab]);
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    setSearchParams({ tab }, { replace: true });
+  };
 
   const fetchPayoutStatus = async () => {
     try {
@@ -339,7 +361,7 @@ export default function SellerDashboard() {
           {/* Navigation Tabs */}
           <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800">
             <button
-              onClick={() => setActiveTab('products')}
+              onClick={() => handleTabChange('products')}
               className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
                 activeTab === 'products'
                   ? 'border-blue-600 text-blue-600'
@@ -350,7 +372,7 @@ export default function SellerDashboard() {
               <span>My Products ({dashboardData?.products?.length || 0})</span>
             </button>
             <button
-              onClick={() => setActiveTab('sales')}
+              onClick={() => handleTabChange('sales')}
               className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
                 activeTab === 'sales'
                   ? 'border-blue-600 text-blue-600'
@@ -361,7 +383,7 @@ export default function SellerDashboard() {
               <span>Recent Sales ({dashboardData?.recentSales?.length || 0})</span>
             </button>
             <button
-              onClick={() => setActiveTab('earnings')}
+              onClick={() => handleTabChange('earnings')}
               className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
                 activeTab === 'earnings'
                   ? 'border-blue-600 text-blue-600'
@@ -542,6 +564,50 @@ export default function SellerDashboard() {
           {/* TAB 3: EARNINGS & PAYOUTS HUB */}
           {activeTab === 'earnings' && (
             <div className="space-y-6">
+              {(() => {
+                const latestPayout = payoutStatus?.payoutHistory?.[0];
+                const isLatestRejected =
+                  !payoutStatus?.activePayout &&
+                  latestPayout &&
+                  dismissedRejectedId !== latestPayout._id &&
+                  (latestPayout.status === 'CANCELLED' || latestPayout.status === 'FAILED') &&
+                  latestPayout.failureReason;
+                if (!isLatestRejected) return null;
+                return (
+                  <div className="p-4 sm:p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 flex items-start justify-between gap-3.5 shadow-xs">
+                    <div className="flex items-start gap-3.5 flex-1">
+                      <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/50 text-rose-600 flex items-center justify-center shrink-0">
+                        <AlertTriangle size={20} />
+                      </div>
+                      <div className="flex-1">
+                        <h4 className="text-sm font-black text-rose-900 dark:text-rose-200">
+                          Last Payout Request Rejected / Cancelled (₹{latestPayout.amount})
+                        </h4>
+                        <p className="text-xs text-rose-700 dark:text-rose-300 mt-1 leading-relaxed">
+                          <strong>Reason:</strong> {latestPayout.failureReason}
+                        </p>
+                        {latestPayout.pennyDropDeducted > 0 && (
+                          <p className="text-[11px] font-semibold text-rose-800 dark:text-rose-300 mt-1">
+                            ₹{latestPayout.pennyDropDeducted} bank verification transfer deducted; remaining ₹{Math.max(0, latestPayout.amount - latestPayout.pennyDropDeducted)} restored to your Available Balance.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem('dismissed_seller_rejected_payout', latestPayout._id);
+                        setDismissedRejectedId(latestPayout._id);
+                      }}
+                      className="text-rose-400 hover:text-rose-700 p-1 rounded-lg hover:bg-rose-100 transition-colors shrink-0 cursor-pointer"
+                      aria-label="Dismiss notice"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* Active ₹1 Penny-Drop Verification Banner */}
               {payoutStatus?.activePayout?.status === 'VERIFICATION_PENDING' && (
                 <div className="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -866,7 +932,7 @@ export default function SellerDashboard() {
                               ₹{p.remainingAmount || (p.amount > 1 ? p.amount - 1 : p.amount)}
                             </td>
                             <td className="px-5 py-3.5 text-center">
-                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase inline-block ${
                                 p.status === 'PROCESSED'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : p.status === 'VERIFICATION_PENDING'
@@ -877,6 +943,11 @@ export default function SellerDashboard() {
                               }`}>
                                 {p.status}
                               </span>
+                              {p.failureReason && (p.status === 'CANCELLED' || p.status === 'FAILED') && (
+                                <p className="text-[10px] text-rose-600 font-semibold mt-1 max-w-[200px] mx-auto leading-tight">
+                                  {p.failureReason}
+                                </p>
+                              )}
                             </td>
                           </tr>
                         ))}
